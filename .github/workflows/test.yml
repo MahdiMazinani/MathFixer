@@ -47,6 +47,8 @@ jobs:
       - name: Install Pandoc
         run: choco install pandoc --yes --no-progress
       - run: pip install -e ".[gui]"
+      - name: Verify native Windows math clipboard formats
+        run: python tests/windows_math_clipboard.py
       - name: Convert a real DOCX through the GUI worker
         shell: powershell
         run: |

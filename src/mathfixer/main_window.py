@@ -153,6 +153,12 @@ class MainWindow(SettingsMixin, QMainWindow):
         heading.addWidget(subtitle)
         header.addLayout(heading, 1)
 
+        self.quick_button = QPushButton(self.t("quick_math"))
+        self.quick_button.setObjectName("primary")
+        self.quick_button.setShortcut("Ctrl+Shift+M")
+        self.quick_button.setToolTip("Ctrl+Shift+M")
+        self.quick_button.clicked.connect(self.quick_formula)
+        header.addWidget(self.quick_button)
         help_button = QPushButton(self.t("help"))
         help_button.clicked.connect(self.show_help)
         header.addWidget(help_button)
@@ -406,6 +412,13 @@ class MainWindow(SettingsMixin, QMainWindow):
         self._probe = None
         self.backend_badge.setText("● " + (version or self.t("pandoc_missing")))
         self.backend_badge.setStyleSheet("color: #0f9f8f;" if version else "color: #dc2626;")
+
+    def quick_formula(self):
+        from .quick_formula import QuickFormulaDialog
+
+        dialog = QuickFormulaDialog(self.language, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     def show_help(self) -> None:
         QMessageBox.information(self, self.t("quick_help_title"), self.t("quick_help_text"))

@@ -39,7 +39,11 @@ def _typeset(formula: str) -> bytes:
 
 
 def render_formula(formula: str) -> QPixmap:
-    renderer = QSvgRenderer(_typeset(formula))
+    return render_svg(_typeset(formula))
+
+
+def render_svg(svg: bytes) -> QPixmap:
+    renderer = QSvgRenderer(svg)
     size = renderer.defaultSize()
     if not renderer.isValid() or size.isEmpty():
         raise ValueError("Invalid SVG preview")

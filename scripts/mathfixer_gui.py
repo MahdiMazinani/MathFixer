@@ -12,10 +12,14 @@ def _bundled_self_test(input_path: Path, output_path: Path) -> int:
 
         from mathfixer.docx_engine import convert_document
         from mathfixer.preview import render_formula
+        from mathfixer.quick_formula import fix_single, math_preview, word_mathml, word_mime
 
         app = QApplication.instance() or QApplication([])
         if render_formula(r"\frac{1}{2}").isNull():
             raise RuntimeError("Bundled formula preview could not render.")
+        xml = word_mathml(fix_single("frac{a}{b}"))
+        if "<mfrac>" not in xml or math_preview(xml).isNull() or word_mime(xml).text() != xml:
+            raise RuntimeError("Bundled quick formula conversion failed.")
         app.processEvents()
 
         report = convert_document(

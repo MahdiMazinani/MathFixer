@@ -2,6 +2,7 @@
 
 ## 2.4.0 — preview
 
+- Add Quick formula with editable repair, local preview, Word MathML and plain LaTeX clipboard actions.
 - Keep the Windows runtime unpacked across launches. Probe Pandoc after the window opens.
 - Recognize price ranges beside equations, suggest missing commands, preserve ambiguous input and import pasted math markup for review.
 - Compare supported TeX structures with their native Office Math equivalents before insertion.
