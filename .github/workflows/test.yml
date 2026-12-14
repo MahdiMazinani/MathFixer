@@ -69,7 +69,7 @@ jobs:
           python tests\smoke_document.py smoke-input.docx
           $inputPath = (Resolve-Path smoke-input.docx).Path
           $outputPath = Join-Path $PWD "smoke-output.docx"
-          $process = Start-Process -FilePath "dist\MathFixer.exe" -ArgumentList @("--self-test", $inputPath, $outputPath) -PassThru
+          $process = Start-Process -FilePath "dist\MathFixer\MathFixer.exe" -ArgumentList @("--self-test", $inputPath, $outputPath) -PassThru
           if (-not $process.WaitForExit(45000)) {
             Stop-Process -Id $process.Id -Force
             throw "Frozen MathFixer.exe exceeded the 45-second conversion smoke limit."
@@ -79,6 +79,23 @@ jobs:
             if (Test-Path $errorPath) { Get-Content $errorPath }
             throw "Frozen MathFixer.exe could not convert a real DOCX with embedded Pandoc."
           }
+
+      - name: Measure first visible window against the previous release
+        if: github.ref == 'refs/heads/mathfixer-2.4.0'
+        shell: pwsh
+        run: ./scripts/measure_startup.ps1
+      - name: Build installer
+        shell: powershell
+        run: |
+          choco install innosetup --yes --no-progress
+          .\scripts\build_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MathFixer-Windows-Preview
+          path: |
+            dist/MathFixer/
+            dist/MathFixer-Setup.exe
+          retention-days: 14
 
   portable-zip-smoke:
     runs-on: windows-latest

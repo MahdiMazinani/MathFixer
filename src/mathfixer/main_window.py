@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QFont, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -361,7 +361,7 @@ class MainWindow(SettingsMixin, QMainWindow):
         footer.addWidget(self.status_label, 2)
         root.addLayout(footer)
         self.setCentralWidget(central)
-        self._check_backend()
+        QTimer.singleShot(100, self._check_backend)
         self.refresh_queue()
 
     def _language_changed(self, _index: int = -1) -> None:
@@ -382,13 +382,26 @@ class MainWindow(SettingsMixin, QMainWindow):
         self._apply_theme()
 
     def _check_backend(self) -> None:
-        try:
-            backend = PandocBackend()
-            self.backend_badge.setText("● " + backend.version)
-            self.backend_badge.setStyleSheet("color: #0f9f8f;")
-        except PandocNotFoundError:
-            self.backend_badge.setText("● " + self.t("pandoc_missing"))
-            self.backend_badge.setStyleSheet("color: #dc2626;")
+        # Let the first paint complete before even probing the external binary.
+        if getattr(self, "_probe", None) is not None:
+            return
+        def probe(progress):
+            try:
+                return PandocBackend().version
+            except PandocNotFoundError:
+                return ""
+        self._probe = TaskWorker(probe)
+        self._probe.signals.completed.connect(self._backend_ready)
+        self._probe.signals.failed.connect(self._backend_failed)
+        self.pool.start(self._probe)
+
+    def _backend_failed(self, _reason):
+        self._backend_ready("")
+
+    def _backend_ready(self, version):
+        self._probe = None
+        self.backend_badge.setText("● " + (version or self.t("pandoc_missing")))
+        self.backend_badge.setStyleSheet("color: #0f9f8f;" if version else "color: #dc2626;")
 
     def show_help(self) -> None:
         QMessageBox.information(self, self.t("quick_help_title"), self.t("quick_help_text"))

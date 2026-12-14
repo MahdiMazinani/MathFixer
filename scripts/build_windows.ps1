@@ -24,7 +24,7 @@ Write-Host "Bundling $pandocVersion from $pandocPath"
 & $Python -m PyInstaller `
     --noconfirm `
     --clean `
-    --onefile `
+    --onedir `
     --windowed `
     --name MathFixer `
     --paths src `
@@ -34,9 +34,8 @@ Write-Host "Bundling $pandocVersion from $pandocPath"
     --collect-all ziamath `
     --collect-all ziafont `
     --collect-all latex2mathml `
-    --collect-all PySide6 `
     scripts/mathfixer_gui.py
 
 Copy-Item THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md -Force
-Write-Host "Build completed: dist/MathFixer.exe"
+Write-Host "Build completed: dist/MathFixer/MathFixer.exe"
 Write-Host "Pandoc is embedded; the destination computer does not need a separate Pandoc installation."

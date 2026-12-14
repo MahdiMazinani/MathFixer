@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "2.3.0",
+    [string]$Version = "2.4.0",
     [string]$CertificatePath = "",
     [string]$CertificatePassword = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com"
@@ -7,11 +7,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$app = Join-Path $projectRoot "dist\MathFixer.exe"
+$app = Join-Path $projectRoot "dist\MathFixer\MathFixer.exe"
 $installer = Join-Path $projectRoot "dist\MathFixer-Setup.exe"
 $definition = Join-Path $PSScriptRoot "mathfixer.iss"
 if (-not (Test-Path $app)) {
-    throw "Build dist\MathFixer.exe before creating the installer."
+    throw "Build dist\MathFixer\MathFixer.exe before creating the installer."
 }
 
 $signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue
