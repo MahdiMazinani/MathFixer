@@ -8,7 +8,7 @@
 
 [راهنمای کامل فارسی](README_FA.md) · [Latest Windows release](https://github.com/MahdiMazinani/MathFixer/releases/latest) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md)
 
-![MathFixer desktop application](assets/desktop-23.png)
+![MathFixer desktop application](assets/review-24.png)
 
 ## Start with version 2.4
 

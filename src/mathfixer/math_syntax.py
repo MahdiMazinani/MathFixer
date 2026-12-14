@@ -35,12 +35,22 @@ def masked_text(text):
             continue
         if token == "$":
             price = _PRICE.match(clean, m.start())
-            if price and not re.match(
-                r"\s*(?:[+*/^_=<>−×÷≤≥±]|-(?!\s*\$)|\\(?:times|div|cdot|pm|pi|alpha|sqrt|frac|beta|le|ge|in|sin|cos)\b)",
-                clean[price.end() :],
-            ):
-                buf[m.start()] = " "
-                continue
+            if price:
+                # A plus can join two prices. Require a plausible *closing* dollar
+                # before interpreting a numeric price-like opening as math.
+                close = clean.find("$", price.end())
+                tail = clean[price.end() : close] if close >= 0 else ""
+                has_operator = re.match(r"\s*(?:[+*/^_=<>−×÷≤≥±-]|\\[a-zA-Z])", tail)
+                prose = re.search(r"[.!?،؛]\s+|(?<![\\a-zA-Z])[a-zA-Z]{4,}\s", tail)
+                if (
+                    not has_operator
+                    or prose
+                    or not tail.strip()
+                    or close < 0
+                    or clean[close + 1 : close + 2].isalnum()
+                ):
+                    buf[m.start()] = " "
+                    continue
         opening = {"$": "$", "$$": "$$", r"\(": r"\)", r"\[": r"\]"}.get(token)
     return "".join(buf), excluded
 

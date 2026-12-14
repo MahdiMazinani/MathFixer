@@ -8,7 +8,7 @@
 
 [دانلود آخرین نسخه ویندوز](https://github.com/MahdiMazinani/MathFixer/releases/latest) · [English README](README.md) · [امنیت](SECURITY.md) · [معماری](docs/ARCHITECTURE.md)
 
-![رابط دسکتاپ MathFixer](assets/desktop-23.png)
+![رابط دسکتاپ MathFixer](assets/review-24.png)
 
 ## شروع کار با نسخهٔ ۲.۴
 

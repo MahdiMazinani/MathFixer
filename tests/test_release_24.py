@@ -35,6 +35,15 @@ class Pasted(unittest.TestCase):
                 (x,) = detect(prefix + value)
                 self.assertEqual((x.start, x.source), (len(prefix), value))
 
+    def test_price_arithmetic_and_unmarked_persian_prose(self):
+        for prefix in ("Price $10 + $20. Solve ", "Pay $20 + tax. Solve ", "$3 - $2, "):
+            self.assertEqual([x.source for x in detect(prefix + "$x=2$.")], ["$x=2$"])
+        self.assertEqual(detect("$$a+b=c$")[0].normalized, "a+b=c")
+        items = detect("اگر x = 1 باشد، آنگاه x+1=2.")
+        self.assertEqual([x.source for x in items], ["x = 1", "x+1=2"])
+        self.assertFalse(any(c.enabled for c in items))
+        self.assertEqual(detect(r"$2 \pi$")[0].normalized, r"2 \pi")
+
     def test_assisted_not_guessed(self):
         for raw, expected in [
             (r"$frac{a}{b}$", r"\frac{a}{b}"),

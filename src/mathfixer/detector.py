@@ -55,6 +55,13 @@ def _is_broken_formula_paragraph(text: str) -> bool:
     dollars = _unescaped_dollar_count(stripped)
     display_tokens = len(re.findall(r"(?<!\\)\$\$", stripped))
     proper_display = display_tokens == 2 and stripped.startswith("$$") and stripped.endswith("$$")
+    if (
+        dollars == 3
+        and stripped.startswith("$$")
+        and stripped.endswith("$")
+        and re.search(r"[=^_+∑√]", stripped)
+    ):
+        return True
     if display_tokens and not proper_display and _math_score(stripped) >= 2.0:
         return True
     if (
@@ -255,6 +262,33 @@ def detect_formulas(
     stripped = text.strip()
     leading = len(text) - len(text.lstrip())
     trailing = leading + len(stripped)
+    # In Persian prose only propose short complete inline relations. Retain
+    # every surrounding codepoint and require approval for undelimited spans.
+    if (
+        not candidates
+        and not excluded
+        and masked == text
+        and re.search("[آ-ی]", text)
+        and not re.search(r"[\\$]", text)
+    ):
+        atom = r"(?:[a-zA-Zα-ωΑ-Ω][₀-₉²³]?|\d+(?:[.٫]\d+)?)"
+        expr = rf"{atom}(?:[ \t]*[+\-*/^−][ \t]*{atom})*"
+        for m in re.finditer(rf"(?<![\w.]){expr}[ \t]*[=≤≥≈][ \t]*{expr}(?!\w)", text):
+            if re.search("[a-zA-Zα-ωΑ-Ω]", m[0]) and not re.match(
+                r"\s*[+*/^−=<>-]", text[m.end() :]
+            ):
+                candidates.append(
+                    _candidate(
+                        text,
+                        part,
+                        paragraph_index,
+                        m.start(),
+                        m.end(),
+                        FormulaKind.PLAIN_EQUATION,
+                        False,
+                        0.7,
+                    )
+                )
     whole_available = not candidates and not excluded and masked == text
     score = _math_score(stripped)
 
