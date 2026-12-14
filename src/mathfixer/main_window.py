@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl, Signal
@@ -117,6 +118,7 @@ class MainWindow(SettingsMixin, QMainWindow):
         # frozen Windows builds and leave the row permanently marked as busy.
         self._workers: set[TaskWorker] = set()
         self._busy = False
+        self._started_at = time.monotonic()
         self._convert_after_scan = False
         self._active_item_index: int | None = None
         self.resize(1280, 840)
@@ -385,11 +387,13 @@ class MainWindow(SettingsMixin, QMainWindow):
         # Let the first paint complete before even probing the external binary.
         if getattr(self, "_probe", None) is not None:
             return
+
         def probe(progress):
             try:
                 return PandocBackend().version
             except PandocNotFoundError:
                 return ""
+
         self._probe = TaskWorker(probe)
         self._probe.signals.completed.connect(self._backend_ready)
         self._probe.signals.failed.connect(self._backend_failed)
@@ -637,6 +641,7 @@ class MainWindow(SettingsMixin, QMainWindow):
 
     def _start(self, function, on_done, *args, on_error=None, **kwargs) -> None:
         self._set_busy(True)
+        self._started_at = time.monotonic()
         worker = TaskWorker(function, *args, **kwargs)
         self._workers.add(worker)
         worker.signals.cancelled.connect(self._cancelled)
@@ -688,6 +693,12 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.progress.setValue(value)
         detail = _technical_text.strip()
         display_detail = self._localized_progress_detail(detail)
+        elapsed = time.monotonic() - self._started_at
+        if elapsed >= 2 and 5 <= value < 100:
+            remaining = int(elapsed * (100 - value) / value)
+            display_detail += "  ·  " + self.t(
+                "eta", time=f"{remaining // 60}:{remaining % 60:02d}"
+            )
         if self._active_item_index is not None and self._active_item_index < len(self.items):
             item = self.items[self._active_item_index]
             item.progress_value = value
@@ -782,6 +793,13 @@ class MainWindow(SettingsMixin, QMainWindow):
     def _scan_completed(self, index: int, result) -> None:
         item = self.items[index]
         self._store_report_on_item(item, result.report)
+        item.last_scan = None
+        if hasattr(result, "story_parts"):
+            used = sum(
+                sum(map(len, i.last_scan.story_parts.values())) for i in self.items if i.last_scan
+            )
+            if used + sum(map(len, result.story_parts.values())) <= 32 * 1024 * 1024:
+                item.last_scan = result
         item.status_key = "state_scanned"
         self._scan_next(index + 1)
 
@@ -934,6 +952,7 @@ class MainWindow(SettingsMixin, QMainWindow):
             on_error=lambda message, i=index: self._convert_failed(i, message),
             latex_output_path=latex_path,
             mode=self.selected_mode,
+            previous_scan=item.last_scan,
             enabled_candidate_ids=item.enabled_ids,
             formula_overrides=item.overrides,
             overwrite=self.overwrite_checkbox.isChecked(),
@@ -959,6 +978,7 @@ class MainWindow(SettingsMixin, QMainWindow):
             report, latex_output = result
         else:
             report = result
+        item.last_scan = None
         self._store_report_on_item(item, report)
         messages = item.warnings + [f.message for f in item.findings]
         item.status_key = "state_completed_warning" if messages else "state_completed"

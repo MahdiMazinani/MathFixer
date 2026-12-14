@@ -16,6 +16,7 @@ from .core.reporting import write_html_report, write_json_report
 from .core.security import UnsafePackageError, parse_xml, validate_ooxml_archive
 from .core.tasks import Cancelled, checkpoint
 from .detector import detect_formulas
+from .math_validation import compare_math
 from .models import (
     ConversionReport,
     ConversionWarning,
@@ -184,6 +185,12 @@ def scan_document(
             consumed = -1
             for paragraph_index, paragraph in enumerate(paragraphs):
                 checkpoint()
+                if paragraph_index and paragraph_index % 128 == 0:
+                    _progress(
+                        progress,
+                        5 + int(35 * (part_index + paragraph_index / len(paragraphs)) / len(names)),
+                        f"Scanning {name}",
+                    )
                 report.scanned_paragraphs += 1
                 if paragraph_index <= consumed:
                     continue
@@ -466,6 +473,7 @@ def convert_document(
     report_path: str | os.PathLike[str] | None = None,
     html_report_path: str | os.PathLike[str] | None = None,
     report_language: str = "en",
+    previous_scan: ScanResult | None = None,
     progress: ProgressCallback | None = None,
 ) -> ConversionReport:
     source = Path(input_path).expanduser().resolve()
@@ -490,7 +498,27 @@ def convert_document(
     )
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    scan = scan_document(source, mode=mode, progress=progress)
+    scan = None
+    if (
+        previous_scan
+        and previous_scan.report.mode == mode.value
+        and previous_scan.report.input_path == str(source)
+    ):
+        # Reuse a reviewed scan only if every story still matches, even with unchanged timestamps.
+        _validate_input(source)
+        with ZipFile(source) as archive:
+            parts = previous_scan.story_parts
+            if set(_story_names(archive)) == set(parts) and all(
+                archive.read(k) == v for k, v in parts.items()
+            ):
+                scan = ScanResult(copy.deepcopy(previous_scan.report), parts)
+                _progress(progress, 40, "Using unchanged document scan")
+            elif enabled_candidate_ids is not None or formula_overrides:
+                raise ConversionAbortedError(
+                    "Document changed since review. Scan again before applying edits."
+                )
+    if scan is None:
+        scan = scan_document(source, mode=mode, progress=progress)
     report = scan.report
     report.output_path = str(target)
     if enabled_candidate_ids is not None:
@@ -554,6 +582,28 @@ def convert_document(
             "the failed candidates, and retry."
         )
 
+    coverage = {}
+    for item in selected:
+        checkpoint()
+        native = converted.get(item.candidate_id)
+        if native is None:
+            continue
+        key = (item.normalized, item.display)
+        if key not in coverage:
+            coverage[key] = compare_math(item.normalized, native)
+        item.validation_level, problem = coverage[key]
+        if problem:
+            del converted[item.candidate_id]
+            item.status = "needs_review"
+            item.review_level = "ambiguous"
+            item.enabled = False
+            item.detail = problem
+            report.skipped += 1
+            report.warnings.append(
+                ConversionWarning(
+                    "MATH_STRUCTURE_CHANGED", problem, item.part, item.paragraph_index, item.source
+                )
+            )
     modified: dict[str, bytes] = {}
     by_part: dict[str, list[FormulaCandidate]] = {}
     for candidate in selected:
@@ -568,6 +618,12 @@ def convert_document(
             grouped.setdefault(candidate.paragraph_index, []).append(candidate)
         for paragraph_index, paragraph_candidates in grouped.items():
             checkpoint()
+            if paragraph_index % 64 == 0:
+                _progress(
+                    progress,
+                    64 + int(16 * (part_number + paragraph_index / len(paragraphs)) / len(by_part)),
+                    f"Patching {part}",
+                )
             paragraph = paragraphs[paragraph_index]
             before_text = _paragraph_text(paragraph)
             expected_text = before_text
@@ -632,7 +688,7 @@ def convert_document(
             f"Patching {part}",
         )
 
-    if selected and report.converted == 0:
+    if any(c.status == "failed" for c in selected) and report.converted == 0:
         raise ConversionAbortedError("No selected formula could be converted safely.")
 
     _progress(progress, 82, "Writing an atomic, layout-preserving copy")
@@ -644,16 +700,19 @@ def convert_document(
     pdf_target: Path | None = None
     pdf_result = None
     try:
+        changed_parts = set(modified)
         with ZipFile(source) as original, ZipFile(temp_path, "w") as output:
             for info in original.infolist():
                 checkpoint()
-                data = (
-                    modified[info.filename]
-                    if info.filename in modified
-                    else original.read(info.filename)
-                )
-                output.writestr(info, data)
-        report.validation = _validate_output(source, temp_path, set(modified), report.converted)
+                if info.filename in modified:
+                    output.writestr(info, modified.pop(info.filename))
+                else:
+                    # Stream large, untouched media rather than materialising it twice.
+                    with original.open(info) as reader, output.open(copy.copy(info), "w") as writer:
+                        while chunk := reader.read(1024 * 1024):
+                            checkpoint()
+                            writer.write(chunk)
+        report.validation = _validate_output(source, temp_path, changed_parts, report.converted)
         if not report.validation.get("valid"):
             raise ConversionAbortedError(
                 "Package-preservation validation failed; no output was published."

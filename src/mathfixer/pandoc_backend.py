@@ -9,9 +9,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from threading import Lock
 from zipfile import BadZipFile, ZipFile
 
 from lxml import etree
@@ -110,6 +112,9 @@ def _run_bounded(
 class PandocBackend:
     """Converts only math fragments. Pandoc never reads or rebuilds the user's DOCX."""
 
+    # Store immutable XML only. Never hand a tree owned by one worker to another.
+    _recent: OrderedDict[tuple[str, int, str], bytes] = OrderedDict()
+    _lock = Lock()
     _version_cache: dict[str, str] = {}
 
     def __init__(
@@ -183,6 +188,15 @@ class PandocBackend:
             if candidate.enabled:
                 unique.setdefault(self._formula_key(candidate), []).append(candidate)
 
+        stamp = Path(self.executable).stat().st_mtime_ns
+        for key in unique:
+            cache_key = (self.executable, stamp, key)
+            with self._lock:
+                xml = self._recent.get(cache_key)
+                if xml:
+                    self._recent.move_to_end(cache_key)
+            if xml:
+                self._cache[key] = etree.fromstring(xml)
         pending = [key for key in unique if key not in self._cache]
         started = time.monotonic()
         for offset in range(0, len(pending), self.batch_size):
@@ -209,6 +223,13 @@ class PandocBackend:
                 formulas, timeout=min(self.timeout, remaining)
             )
             self._cache.update(converted)
+            for key, element in converted.items():
+                xml = etree.tostring(element, with_tail=False)
+                if len(xml) <= 16384 and len(key) <= 2048:
+                    with self._lock:
+                        self._recent[self.executable, stamp, key] = xml
+                        while len(self._recent) > 512:
+                            self._recent.popitem(last=False)
             warnings.extend(batch_warnings)
             completed = min(len(pending), offset + len(formulas))
             if progress:
@@ -236,11 +257,14 @@ class PandocBackend:
                         )
                     )
                 continue
+            block = None
             for candidate in occurrences:
-                native = copy.deepcopy(omath)
+                # The document patcher clones at insertion, so repeats share a prototype.
+                native = omath
                 if candidate.display:
-                    block = etree.Element(f"{{{M_NS}}}oMathPara", nsmap={"m": M_NS})
-                    block.append(native)
+                    if block is None:
+                        block = etree.Element(f"{{{M_NS}}}oMathPara", nsmap={"m": M_NS})
+                        block.append(copy.deepcopy(native))
                     native = block
                 result[candidate.candidate_id] = native
         return result, warnings

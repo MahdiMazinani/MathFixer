@@ -44,7 +44,15 @@ def _change_rows(candidates: Iterable[dict[str, Any]], rtl: bool = False) -> str
             "pending": ("Pending", "در انتظار"),
             "needs_review": ("Needs review", "نیازمند بازبینی"),
         }.get(status, (status, status))[int(rtl)]
-        reason = " · ".join([label, *map(str, repairs), str(item.get("detail", ""))]).rstrip(" ·")
+        reason = " · ".join(
+            [
+                label,
+                str(item.get("representation", "")),
+                str(item.get("validation_level", "")),
+                *map(str, repairs),
+                str(item.get("detail", "")),
+            ]
+        ).rstrip(" ·")
         after = item.get("normalized" if status == "converted" else "source", "")
         rows.append(
             "<tr>"

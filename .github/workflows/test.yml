@@ -32,6 +32,10 @@ jobs:
       - name: Test
         run: python -m unittest discover -s tests -v
 
+      - name: Time synthetic 100, 250 and 500 page documents
+        if: matrix.python-version == '3.12'
+        run: python tests/bench_documents.py
+
   gui-smoke:
     runs-on: windows-latest
     steps:
@@ -89,13 +93,24 @@ jobs:
         run: |
           choco install innosetup --yes --no-progress
           .\scripts\build_installer.ps1
+      - name: Verify the installed copy
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'Installed MathFixer'
+          $install = Start-Process -FilePath 'dist\MathFixer-Setup.exe' -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dest`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Installation failed' }
+          $check = Start-Process -FilePath "$dest\MathFixer.exe" -ArgumentList '--self-test smoke-input.docx installed-output.docx' -WorkingDirectory $PWD -PassThru
+          if (!$check.WaitForExit(60000) -or $check.ExitCode -ne 0 -or !(Test-Path installed-output.docx)) { throw 'Installed conversion failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Windows-Preview
-          path: |
-            dist/MathFixer/
-            dist/MathFixer-Setup.exe
-          retention-days: 14
+          name: MathFixer-Setup-2.4.0
+          path: dist/MathFixer-Setup.exe
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MathFixer-Portable-2.4.0
+          path: dist/MathFixer/
+          retention-days: 30
 
   portable-zip-smoke:
     runs-on: windows-latest

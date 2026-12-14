@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from .math_syntax import masked_text, pasted_expression, pasted_markup
 from .models import DetectionMode, FormulaCandidate, FormulaKind
 from .repair import repair_formula
 
@@ -56,6 +57,13 @@ def _is_broken_formula_paragraph(text: str) -> bool:
     proper_display = display_tokens == 2 and stripped.startswith("$$") and stripped.endswith("$$")
     if display_tokens and not proper_display and _math_score(stripped) >= 2.0:
         return True
+    if (
+        dollars == 1
+        and stripped.startswith("$")
+        and re.search(r"[=^_+∑√]", stripped)
+        and not re.search("[آ-یa-zA-Z]{4}", stripped)
+    ):
+        return True
     if dollars % 2 and _math_score(stripped) >= 4.0 and len(_WORD.findall(stripped)) <= 3:
         return True
     return (r"\begin{}" in stripped or r"\end{}" in stripped) and _math_score(stripped) >= 3.0
@@ -86,7 +94,11 @@ def _candidate(
     structural = any(
         value.startswith(("removed", "closed", "inferred", "restored")) for value in repairs
     )
-    if kind == FormulaKind.LATEX_BROKEN or structural or not normalized:
+    if "restored missing command backslash" in repairs and not any(
+        r.startswith(("closed", "removed")) for r in repairs
+    ):
+        level = "review"
+    elif kind == FormulaKind.LATEX_BROKEN or structural or not normalized:
         level = "ambiguous"
     elif "\n" in formula or kind in (
         FormulaKind.LATEX_RAW,
@@ -130,21 +142,35 @@ def detect_formulas(
     candidates: list[FormulaCandidate] = []
     if not text.strip():
         return candidates
+    stripped = text.strip()
+    if stripped.startswith("<math") and stripped.endswith("</math>"):
+        markup = pasted_markup(stripped)
+        if mode is DetectionMode.SAFE or not markup:
+            return []
+        value, origin = markup
+        start = len(text) - len(text.lstrip())
+        c = _candidate(
+            text,
+            part,
+            paragraph_index,
+            start,
+            start + len(stripped),
+            FormulaKind.LATEX_RAW,
+            False,
+            0.8,
+        )
+        c.normalized, c.repairs = repair_formula(value)
+        c.repairs.insert(0, "Imported " + origin)
+        c.review_level = "review"
+        c.enabled = False
+        return [c]
+    if "$" not in text and re.match(
+        r"^\s*(?:https?://|[A-Za-z]:\\|SELECT\s|def\s|=SUM\()", text, re.I
+    ):
+        return []
 
     # Do not interpret dollar signs inside pasted code as equation delimiters.
-    excluded = [m.span() for m in re.finditer(r"\x60{3}.*?\x60{3}|\x60[^\x60\n]*\x60", text, re.S)]
-    masked = re.sub(
-        r"\x60{3}.*?\x60{3}|\x60[^\x60\n]*\x60", lambda m: " " * len(m[0]), text, flags=re.S
-    )
-    # Currency tokens are not openers. Mask each token separately to avoid
-    # stealing a delimiter from another valid equation in the same paragraph.
-    masked = re.sub(
-        r"(?<![\\$])\$(?=\d[\d,.]*(?:\s+(?:to|and|or|تا|و)\s+\$|\s*$|[.!?]?$))",
-        " ",
-        masked,
-        flags=re.I,
-    )
-    masked = re.sub(r"(?<![\\$])\$(?=\d[\d,.]*(?:\s|[.!?]|$)(?![^$]*\$(?!\d)))", " ", masked)
+    masked, excluded = masked_text(text)
     for pattern, kind, display, confidence in _EXPLICIT_PATTERNS:
         for match in pattern.finditer(masked):
             if any(match.start() < b and a < match.end() for a, b in excluded):
@@ -232,7 +258,42 @@ def detect_formulas(
     whole_available = not candidates and not excluded and masked == text
     score = _math_score(stripped)
 
-    if whole_available and _LATEX_COMMAND.search(stripped) and score >= 4.0:
+    if (
+        whole_available
+        and stripped.startswith((r"\(", r"\["))
+        and score >= 1.2
+        and not stripped.endswith((r"\)", r"\]"))
+    ):
+        candidates.append(
+            _candidate(
+                text,
+                part,
+                paragraph_index,
+                leading,
+                trailing,
+                FormulaKind.LATEX_BROKEN,
+                stripped.startswith(r"\["),
+                0.4,
+            )
+        )
+    elif whole_available and pasted_expression(stripped):
+        candidates.append(
+            _candidate(
+                text,
+                part,
+                paragraph_index,
+                leading,
+                trailing,
+                FormulaKind.PLAIN_EQUATION,
+                len(stripped) > 24,
+                0.8,
+            )
+        )
+    elif (
+        whole_available
+        and _LATEX_COMMAND.search(stripped)
+        and (score >= 4.0 or stripped.startswith("\\"))
+    ):
         candidates.append(
             _candidate(
                 text,

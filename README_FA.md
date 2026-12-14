@@ -1,4 +1,6 @@
-# MathFixer 2.3.0
+# MathFixer 2.4.0
+
+[Verification 2.4 / آزمون نسخهٔ ۲.۴](docs/VERIFICATION-2.4.md) · [DOCX 184](examples/word-184.docx)
 
 ## اصلاح فرمول واقعی، عیب‌یابی پروژه LaTeX و اعتبارسنجی سند علمی
 
@@ -8,9 +10,9 @@
 
 ![رابط دسکتاپ MathFixer](assets/desktop-23.png)
 
-## شروع کار با نسخهٔ ۲.۳
+## شروع کار با نسخهٔ ۲.۴
 
-در ویندوز، همهٔ فایل‌های ZIP را از حالت فشرده خارج کنید. در نسخهٔ پوشه‌ای، پوشهٔ runtime باید کنار MathFixer.exe بماند. برای آزمایش بدون سند شخصی، Check-MathFixer.cmd را اجرا کنید. در لینوکس و مک می‌توانید بستهٔ پایتون را همراه با وابستگی‌های رابط گرافیکی و Pandoc نصب کنید.
+در ویندوز، همهٔ فایل‌های ZIP را از حالت فشرده خارج کنید. پوشهٔ ‎_internal را کنار MathFixer.exe نگه دارید. نسخهٔ جایگزین پایتون پوشهٔ runtime دارد. در بازبینی می‌توانید متن، نشانی یا قالب را جست‌وجو کنید. «حفظ اصل» تغییر یک ردیف را کنار می‌گذارد. برای بازگرداندن آن در سند، خروجی تازه‌ای از ورودی اصلی بسازید. تأیید گروهی به پیشنهادهای یکسان و هم‌سطح در ردیف‌های نمایان محدود است. موارد پرخطر را جداگانه بررسی کنید. در لینوکس و مک می‌توانید بستهٔ پایتون را همراه با وابستگی‌های رابط گرافیکی و Pandoc نصب کنید.
 
 ۱. نمونهٔ examples/academic-fa.docx را به برنامه اضافه کنید و «فقط اسکن» را بزنید. هیچ خروجی‌ای ساخته نمی‌شود.
 
@@ -411,7 +413,7 @@ CI روی Windows و Linux و Python 3.10 تا 3.12 اجرا می‌شود و GU
 
 ```powershell
 .\scripts\build_windows.ps1 -Python python
-.\scripts\build_installer.ps1 -Version 2.3.0
+.\scripts\build_installer.ps1 -Version 2.4.0
 ```
 
 برای امضا مسیر PFX و password را به `build_installer.ps1` بدهید. GitHub Actions از secretهای `MATHFIXER_CERTIFICATE_BASE64` و `MATHFIXER_CERTIFICATE_PASSWORD` استفاده می‌کند. بدون آن‌ها Installer صادقانه unsigned است.

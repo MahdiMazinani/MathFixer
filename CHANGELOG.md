@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0 — preview
+
+- Keep the Windows runtime unpacked across launches. Probe Pandoc after the window opens.
+- Recognize price ranges beside equations, suggest missing commands, preserve ambiguous input and import pasted math markup for review.
+- Compare supported TeX structures with their native Office Math equivalents before insertion.
+- Search, filter, compare local previews, reset edits and approve matching visible rows.
+- Reuse unchanged scans, cache repeated formulas in memory, stream unchanged Word parts and estimate remaining stage time.
+- Exercise 1,000 generated cases and a 184-row bilingual fixture. Test the Windows installer and measure first-window latency.
+
 ## 2.3.0 — 2026-12-14
 
 - Consolidate the 2.1 to 2.3 work in a single release. API and plugin compatibility remain 2.0.

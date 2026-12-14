@@ -42,6 +42,7 @@ class FormulaCandidate:
     status: str = "pending"
     detail: str = ""
     paragraph_end: int | None = None
+    validation_level: str = "unchecked"
 
     def __post_init__(self) -> None:
         if not self.candidate_id:
@@ -50,10 +51,25 @@ class FormulaCandidate:
                 f"{self.part}:{self.paragraph_index}:{self.start}:{self.end}:{digest}"
             )
 
+    @property
+    def representation(self):
+        if self.source.startswith("<math"):
+            return "MathML" if "<m" in self.source[5:] else "Wiki math"
+        if self.source.startswith("**"):
+            return "Markdown"
+        if self.kind == FormulaKind.UNICODE_MATH or any(
+            x in self.source for x in "⁰¹²³⁴⁵⁶⁷⁸⁹₁₂₃√∫∑"
+        ):
+            return "UnicodeMath"
+        if self.kind == FormulaKind.PLAIN_EQUATION:
+            return "Plain"
+        return "LaTeX"
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data.pop("context", None)
         data["kind"] = self.kind.value
+        data["representation"] = self.representation
         return data
 
 

@@ -6,15 +6,19 @@ import re
 from functools import lru_cache
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -65,6 +69,25 @@ class PreviewDialog(QDialog):
         hint = QLabel(self.t("review_hint"))
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        toolbar = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(self.t("search_math"))
+        toolbar.addWidget(self.search, 1)
+        self.filter = QComboBox()
+        for value in ("all_math", "automatic", "review", "ambiguous", "failed", "unselected"):
+            self.filter.addItem(self.t(value), value)
+        toolbar.addWidget(self.filter)
+        for key, callback in (
+            ("keep_source", self._keep),
+            ("undo_edit", self._reset),
+            ("similar", self._approve_same),
+        ):
+            button = QPushButton(self.t(key))
+            button.setAutoDefault(False)
+            button.clicked.connect(callback)
+            toolbar.addWidget(button)
+        layout.addLayout(toolbar)
         self.table = QTableWidget(len(item.candidates), 5)
         self.table.setHorizontalHeaderLabels(
             [self.t(k) for k in ("use", "location", "decision", "detected_source", "after")]
@@ -97,9 +120,27 @@ class PreviewDialog(QDialog):
             value = item.overrides.get(c.candidate_id, c.normalized)
             self.values.append(value)
             for col, text in enumerate(
-                (f"{c.part}:{c.paragraph_index + 1}", self.t(c.review_level), c.source, value), 1
+                (
+                    f"{c.part}:{c.paragraph_index + 1} · {c.start + 1}–{c.end}"
+                    if item.path.suffix.lower() != ".tex"
+                    else f"{c.part}:{c.paragraph_index + 1}",
+                    self.t(c.review_level),
+                    c.source,
+                    value,
+                ),
+                1,
             ):
                 cell = QTableWidgetItem("\u2066" + text + "\u2069" if col in (3, 4) else text)
+                if col == 2:
+                    cell.setForeground(
+                        QColor(
+                            {
+                                "automatic": "#168974",
+                                "review": "#c88a25",
+                                "ambiguous": "#df5757",
+                            }.get(c.review_level, "#888888")
+                        )
+                    )
                 cell.setToolTip(text)
                 self.table.setItem(row, col, cell)
         layout.addWidget(self.table, 2)
@@ -112,13 +153,24 @@ class PreviewDialog(QDialog):
         self.editor.setMaximumHeight(80)
         self.editor.setPlaceholderText(self.t("normalized"))
         layout.addWidget(self.editor)
+        self.original = QLabel()
         self.image = QLabel()
-        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image.setStyleSheet(
-            "background: white; color:#263950; border-radius: 6px; padding: 5px"
-        )
-        self.image.setMinimumHeight(90)
-        layout.addWidget(self.image)
+        previews = QHBoxLayout()
+        for key, label in (("original", self.original), ("suggested", self.image)):
+            column = QVBoxLayout()
+            column.addWidget(QLabel(self.t(key)))
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setStyleSheet(
+                "background: white; color:#263950; border-radius: 6px; padding: 5px"
+            )
+            label.setMinimumHeight(92)
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            column.addWidget(label)
+            previews.addLayout(column, 1)
+        layout.addLayout(previews)
+        self.search.textChanged.connect(self._filter)
+        self.filter.currentIndexChanged.connect(self._filter)
         layout.addWidget(QLabel(self.t("preview_note")))
         details = [
             f"{f.file or item.path.name}:{f.line or '-'}   {f.severity} / {f.code}   {f.message}   {f.suggestion}"
@@ -148,14 +200,75 @@ class PreviewDialog(QDialog):
         if item.candidates:
             self.table.setCurrentCell(0, 3)
         else:
-            for widget in (self.table, self.context, self.editor, self.image):
+            for widget in (self.table, self.context, self.editor, self.original, self.image):
                 widget.hide()
+
+    def _filter(self, *_):
+        query = self.search.text().casefold().strip()
+        choice = self.filter.currentData()
+        visible = []
+        for i, c in enumerate(self.item.candidates):
+            location = f"{c.part}:{c.paragraph_index + 1}"
+            show = query in " ".join(
+                (c.source, c.context, self.values[i], location, c.representation)
+            ).casefold() and (
+                choice == "all_math"
+                or choice == c.review_level
+                or choice == c.status
+                or (
+                    choice == "unselected"
+                    and self.table.item(i, 0).checkState() == Qt.CheckState.Unchecked
+                )
+            )
+            self.table.setRowHidden(i, not show)
+            if show:
+                visible.append(i)
+        if self.table.currentRow() not in visible:
+            self.table.setCurrentCell(visible[0] if visible else -1, 3 if visible else -1)
+        self.editor.setEnabled(bool(visible))
+        if not visible:
+            self.timer.stop()
+            self.context.clear()
+            self.editor.blockSignals(True)
+            self.editor.clear()
+            self.editor.blockSignals(False)
+            self.image.clear()
+            self.original.clear()
+
+    def _keep(self):
+        i = self.table.currentRow()
+        if i >= 0:
+            self.table.item(i, 0).setCheckState(Qt.CheckState.Unchecked)
+            self._reset()
+
+    def _reset(self):
+        i = self.table.currentRow()
+        if i >= 0:
+            self.editor.setPlainText(self.item.candidates[i].normalized)
+
+    def _approve_same(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        selected = self.item.candidates[row]
+        for i, c in enumerate(self.item.candidates):
+            if (
+                not self.table.isRowHidden(i)
+                and c.source == selected.source
+                and self.values[i] == self.values[row]
+                and c.review_level == selected.review_level
+                and c.review_level != "ambiguous"
+                and c.status != "failed"
+            ):
+                self.table.item(i, 0).setCheckState(Qt.CheckState.Checked)
 
     def _select(self, row, *_):
         if row < 0:
             return
         c = self.item.candidates[row]
-        description = " · ".join(filter(None, [self.t(c.status), *c.repairs, c.detail]))
+        description = " · ".join(
+            filter(None, [self.t(c.status), c.representation, *c.repairs, c.detail])
+        )
         context = re.sub(
             r"\$\$.*?\$\$|\$[^$\n]+\$|\\\(.*?\\\)|\\\[.*?\\\]",
             lambda m: "\u2066" + m[0] + "\u2069",
@@ -175,22 +288,47 @@ class PreviewDialog(QDialog):
         text = self.editor.toPlainText().strip()
         self.values[row] = text
         self.table.item(row, 4).setText("\u2066" + text + "\u2069")
-        self.save.setEnabled(all(self.values))
+        self.save.setEnabled(
+            all(
+                v or self.table.item(i, 0).checkState() == Qt.CheckState.Unchecked
+                for i, v in enumerate(self.values)
+            )
+        )
         self.timer.start(200)
 
     def _render(self):
-        try:
-            self.image.setPixmap(render_formula(self.editor.toPlainText().strip()))
-        except Exception:
-            self.image.setText(self.t("no_preview"))
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        source = self.item.candidates[row].source
+        before = source.removeprefix("**").removesuffix("**")
+        for a, b in (("$$", "$$"), ("$", "$"), (r"\(", r"\)"), (r"\[", r"\]")):
+            if before.startswith(a) and before.endswith(b):
+                before = before[len(a) : -len(b)]
+                break
+        for widget, value in (
+            (self.original, before),
+            (self.image, self.editor.toPlainText().strip()),
+        ):
+            try:
+                pix = render_formula(value)
+                if pix.width() > self.width() // 2 - 55:
+                    pix = pix.scaledToWidth(
+                        max(80, self.width() // 2 - 55), Qt.TransformationMode.SmoothTransformation
+                    )
+                widget.setPixmap(pix)
+            except Exception:
+                widget.setText(value[:110] or self.t("no_preview"))
 
     def accept(self):
         selected, overrides = set(), {}
         for row, c in enumerate(self.item.candidates):
             if self.table.item(row, 0).checkState() == Qt.CheckState.Checked:
+                if not self.values[row]:
+                    return
                 selected.add(c.candidate_id)
             value = self.values[row]
-            if value and (value != c.normalized or c.candidate_id in self.item.overrides):
+            if value and value != c.normalized:
                 overrides[c.candidate_id] = value
         self.item.enabled_ids = selected
         self.item.overrides = overrides

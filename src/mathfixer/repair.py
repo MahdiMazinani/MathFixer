@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from .math_syntax import suggest
+
 _SUPERSCRIPTS = str.maketrans(
     {
         "⁰": "0",
@@ -43,6 +45,7 @@ _SUBSCRIPTS = str.maketrans(
 )
 
 _UNICODE_TO_LATEX = {
+    "−": "-",
     "×": r"\times ",
     "÷": r"\div ",
     "±": r"\pm ",
@@ -225,6 +228,11 @@ def repair_formula(source: str, *, plain_math: bool = False) -> tuple[str, list[
     text, repairs = _strip_math_delimiters(unicodedata.normalize("NFC", source))
     text = text.replace("＼", "\\").replace("﹨", "\\")
     text = text.replace("\u00a0", " ").replace("\u200e", "").replace("\u200f", "")
+    if text.startswith((r"\(", r"\[")) and not text.endswith((r"\)", r"\]")):
+        text = text[2:]
+        repairs.append("removed unmatched opening delimiter")
+    text, extra = suggest(text, plain_math)
+    repairs.extend(extra)
     text = _fix_empty_environments(text, repairs)
     text = _close_expectations_before_equals(text, repairs)
     if plain_math or re.search(r"[√∑∫≤≥≠≈∞→←↔α-ωΑ-Ω⁰-⁹₀-₉]", text):

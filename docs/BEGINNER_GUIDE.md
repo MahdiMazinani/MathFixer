@@ -1,8 +1,8 @@
-# MathFixer 2.3.0
+# MathFixer 2.4.0
 
-## Start with version 2.3
+## Start with version 2.4
 
-Extract the full Windows ZIP. In the folder distribution keep runtime beside MathFixer.exe and run Check-MathFixer.cmd for an offline smoke test. For a Python installation, install the GUI extra and Pandoc as described below.
+Extract the full Windows ZIP. Keep the _internal directory beside MathFixer.exe. The optional embedded Python package uses runtime instead. Search the review list by formula, context, position or format. Use Keep original to exclude an item, then regenerate from the original file. Approve identical visible rows selects only matching proposals with the same risk. High-risk rows require individual review. For a Python installation, install the GUI extra and Pandoc as described below.
 
 1. Add examples/academic-fa.docx and choose **Scan only**. Scanning writes no output.
 2. Double-click a row to inspect the location, context, reason and locally typeset preview. Edit the expression in the lower editor. Fonts and spacing can differ in Office Math.

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .docx_engine import ScanResult
 from .features.latex_project import LatexFinding, LatexReport
 from .models import FormulaCandidate, FormulaKind
 
@@ -22,6 +23,7 @@ class QueueItem:
     warnings: list[str] = field(default_factory=list)
     converted: int = 0
     scanned: bool = False
+    last_scan: ScanResult | None = None
     error: str = ""
     progress_value: int = 0
     progress_detail: str = ""
