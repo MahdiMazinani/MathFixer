@@ -1,4 +1,4 @@
-# MathFixer
+# MathFixer 2.3.0
 
 ## Native math repair, LaTeX project diagnostics, and scientific-document validation
 
@@ -6,7 +6,20 @@
 
 [راهنمای کامل فارسی](README_FA.md) · [Latest Windows release](https://github.com/MahdiMazinani/MathFixer/releases/latest) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md)
 
-![MathFixer desktop application](assets/app-preview.svg)
+![MathFixer desktop application](assets/desktop-23.png)
+
+## Start with version 2.3
+
+Extract the full Windows ZIP. In the folder distribution keep runtime beside MathFixer.exe and run Check-MathFixer.cmd for an offline smoke test. For a Python installation, install the GUI extra and Pandoc as described below.
+
+1. Add examples/academic-fa.docx and choose **Scan only**. Scanning writes no output.
+2. Double-click a row to inspect the location, context, reason and locally typeset preview. Edit the expression in the lower editor. Fonts and spacing can differ in Office Math.
+3. Check the desired Word or TEX changes, save, then **Apply selected changes**. Selection is per document. Unreviewed documents in the queue use automatic items only. The academic example has seven automatic items and two that require approval.
+4. **Scan & repair files** is the direct route. Inferred equations and ambiguous repairs stay unchanged without approval. **Cancel processing** stops queued work and interrupts local converters. Already published files remain. A pending provider request may take until its timeout to return.
+5. Under **Advanced tools** choose project mode, JSON template rules, PDF comparison, Word export or opt-in AI diagnostics. Project copying is off at startup. Add only the main file and choose a separate empty destination outside the source project.
+6. In single-file mode, included chapters receive diagnostics but are left unchanged. Try project mode on examples/paper/main.tex. PDF generation for this example requires XeLaTeX.
+
+**Validation scope.** Review scientific meaning and final typography. The engine checks package preservation and surrounding text. The TEX scanner recognizes common math environments and leaves unsupported constructs for manual review.
 
 ## Understand the product in one image
 
@@ -54,70 +67,13 @@ Get-Content .\SHA256SUMS.txt
 
 The two hashes for the same filename must match exactly.
 
-## Five-minute desktop tutorial
+## Review rules
 
-### 1. Add documents
-
-Drag `.docx`, `.docm`, or `.tex` files into the large drop area, or select **Add files**. **Add folder** adds supported documents from a folder. A batch can contain Word and LaTeX files together.
-
-The original file is never the output. MathFixer uses a suffix such as `_mathfixed` or creates a sibling repaired-project directory.
-
-### 2. Select detection behavior
-
-- **Balanced — recommended:** explicit LaTeX, damaged delimiters, UnicodeMath, and clear equation-only lines.
-- **Safe:** only formula regions with explicit delimiters; best when prose contains many symbols.
-- **Aggressive:** includes strong plain-equation candidates; requires careful review.
-
-Detection does not modify the document.
-
-### 3. Choose outputs
-
-- **Readable HTML + JSON reports:** recommended for every important document.
-- **Atomic mode:** if any selected Word formula cannot be converted safely, publish no incomplete document. After failure, MathFixer automatically prepares detected items for **Review selected**; disable or correct a false positive and retry.
-- **Create PDF:** optional. In the GUI, Word and LibreOffice each get 45 seconds. PDF failure preserves the validated Word output and appears as a warning.
-- **Export Word to LaTeX:** creates an additional LaTeX result.
-- **AI diagnostics:** **Off — recommended** makes no AI request. Selecting a provider explicitly sends TEX text and may wait up to 90 seconds.
-- **Complete LaTeX project:** follows safe local `\input`, `\include`, and `\subfile` references and repairs a copied project.
-- **Replace outputs:** allows an already existing output to be replaced.
-
-Keep the thesis profile at **Off — no university template** for ordinary documents. Select a university only when its user-provided `.cls` or `.sty` is present. Profile names are diagnostics, not official templates or endorsements.
-
-### 4. Scan and repair with one button
-
-Select **Scan & repair files** once. Detection, repair, validation, and output creation run in sequence. Word is scanned only once on the default path. If AI was explicitly enabled for TEX, its diagnostic preflight runs first and the status bar shows the waiting stage and timeout.
-
-For Word files, the queue row now shows the active stage: opening, formula scan, Pandoc conversion, safe patching, writing, or validation. Pandoc has a 30-second batch limit and a 45-second limit for the complete formula-conversion stage. A timeout stops the process tree and fails safely instead of being repeated for every remaining batch. Documents with no detected formulas do not start Pandoc at all.
-
-When **Replace existing output files** is off, an existing result is never treated as a conversion failure. MathFixer keeps it untouched and automatically chooses the next available name, for example `article_mathfixed_2.docx`. Companion PDF, TEX and report filenames are reserved together so they cannot overwrite an earlier run.
-
-After completion, the dashboard shows problems, repairs, warnings, and output counts. Double-click a row or use **Review selected**.
-
-For Word formulas you can:
-
-- disable a false positive;
-- edit the normalized formula before conversion;
-- inspect detection type, confidence, and repair reasons.
-
-For LaTeX projects the review includes:
-
-- before and after source;
-- exact relative file and line;
-- missing citation/reference/package findings;
-- compilation-log, Persian, template, and plugin diagnostics.
-
-A successful Word output is published only after OOXML preservation validation. A complete LaTeX project is copied to a sibling output directory before included sources are changed.
-
-### 5. Inspect the evidence
-
-Use **Change report** to open the HTML report. It includes:
-
-- before and after formula source;
-- why the repair was proposed;
-- document part, project file, paragraph, or line;
-- warnings with code, severity, suggestion, and location;
-- detected, converted, and skipped totals.
-
-Use **Open output** only after reviewing the report for high-value documents.
+- Automatic means a complete explicit formula. Inferred, Unicode and multiline candidates require review. Ambiguous structural repairs are preserved until approved.
+- Atomic mode stops on conversion failure. Partial conversion preserves failed expressions and records item outcomes in HTML and JSON.
+- File naming covers the document and its sidecars. Project overwrite only accepts a previous, unmodified MathFixer project from the same source.
+- To approve an additional Word candidate from the CLI, copy its candidate_id from scan --json and pass --approve CANDIDATE_ID to convert.
+- For directory builds see [Windows portable layout](docs/PORTABLE.md).
 
 ## What happens to Word documents
 
@@ -162,7 +118,7 @@ Persian diagnostics check common issues around:
 - missing bibliography keys and references;
 - presence of a user-provided university class/style.
 
-Built-in compatibility labels exist for Sharif, University of Tehran, Amirkabir, Tabriz, and Islamic Azad University. MathFixer does not redistribute copyrighted templates. Use a template supplied or licensed by the user.
+Use an institution-specific JSON adapter in the desktop app. Legacy university names remain available to API and CLI consumers for compatibility.
 
 ### Custom template adapter
 
@@ -458,7 +414,7 @@ CI covers Windows/Linux, Python 3.10–3.12, GUI construction, CodeQL, and relea
 
 ```powershell
 .\scripts\build_windows.ps1 -Python python
-.\scripts\build_installer.ps1 -Version 2.0.0
+.\scripts\build_installer.ps1 -Version 2.3.0
 ```
 
 For signing, pass a PFX path/password to `build_installer.ps1`. GitHub Actions recognizes `MATHFIXER_CERTIFICATE_BASE64` and `MATHFIXER_CERTIFICATE_PASSWORD` secrets. Without them the installer is correctly labeled unsigned.

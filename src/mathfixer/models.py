@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -36,13 +37,22 @@ class FormulaCandidate:
     repairs: list[str] = field(default_factory=list)
     candidate_id: str = ""
     enabled: bool = True
+    context: str = ""
+    review_level: str = "automatic"
+    status: str = "pending"
+    detail: str = ""
+    paragraph_end: int | None = None
 
     def __post_init__(self) -> None:
         if not self.candidate_id:
-            self.candidate_id = f"{self.part}:{self.paragraph_index}:{self.start}:{self.end}"
+            digest = hashlib.sha256(self.source.encode()).hexdigest()[:16]
+            self.candidate_id = (
+                f"{self.part}:{self.paragraph_index}:{self.start}:{self.end}:{digest}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
+        data.pop("context", None)
         data["kind"] = self.kind.value
         return data
 

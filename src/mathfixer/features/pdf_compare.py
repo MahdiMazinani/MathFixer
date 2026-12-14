@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..core.reporting import write_json_report
+from ..core.tasks import checkpoint
 
 
 class PdfComparisonError(RuntimeError):
@@ -65,42 +67,56 @@ def _compare_images(before, after, *, threshold: int):
     return ratio, maximum, heatmap
 
 
-def _render_pages(path: Path, *, dpi: int):
+@contextmanager
+def _document(path: Path):
     try:
         import pypdfium2 as pdfium
-    except ImportError as exc:
-        raise PdfComparisonError(
-            "Visual comparison requires pypdfium2. Install MathFixer with its visual dependencies."
-        ) from exc
-    try:
+
         document = pdfium.PdfDocument(str(path))
-        scale = dpi / 72
-        if len(document) > 500:
-            raise PdfComparisonError("PDF has more than the 500-page comparison limit.")
-        images = []
-        try:
-            for index in range(len(document)):
-                page = document[index]
-                try:
-                    width, height = page.get_size()
-                    if width * scale * height * scale > 50_000_000:
-                        raise PdfComparisonError(
-                            f"Page {index + 1} exceeds the 50-megapixel render limit."
-                        )
-                    bitmap = page.render(scale=scale)
-                    try:
-                        images.append(bitmap.to_pil().convert("RGB"))
-                    finally:
-                        bitmap.close()
-                finally:
-                    page.close()
-        finally:
-            document.close()
     except Exception as exc:
-        raise PdfComparisonError(f"Could not render PDF {path.name}: {exc}") from exc
-    if not images:
-        raise PdfComparisonError(f"PDF contains no renderable pages: {path}")
-    return images
+        raise PdfComparisonError(f"Could not open PDF {path.name}: {exc}") from exc
+    try:
+        if not 1 <= len(document) <= 500:
+            raise PdfComparisonError("PDF must have 1–500 renderable pages.")
+        yield document
+    finally:
+        document.close()
+
+
+def _render(document, index: int, dpi: int):
+    if index >= len(document):
+        return None
+    scale = dpi / 72
+    page = document[index]
+    try:
+        width, height = page.get_size()
+        if width * scale * height * scale > 50_000_000:
+            raise PdfComparisonError(f"Page {index + 1} exceeds the 50-megapixel render limit.")
+        bitmap = page.render(scale=scale)
+        try:
+            return bitmap.to_pil().convert("RGB")
+        finally:
+            bitmap.close()
+    finally:
+        page.close()
+
+
+def _page_diff(left_doc, right_doc, index, dpi, threshold, output):
+    from PIL import Image
+
+    left = _render(left_doc, index, dpi)
+    right = _render(right_doc, index, dpi)
+    if left is None:
+        left = Image.new("RGB", right.size, "white")
+    if right is None:
+        right = Image.new("RGB", left.size, "white")
+    if max(left.width, right.width) * max(left.height, right.height) > 50_000_000:
+        raise PdfComparisonError("Comparison canvas exceeds 50 megapixels.")
+    ratio, maximum, heatmap = _compare_images(left, right, threshold=threshold)
+    image_path = output / f"page-{index + 1:03d}-diff.png"
+    heatmap.save(image_path, format="PNG", optimize=True)
+    pixels = heatmap.width * heatmap.height
+    return PageVisualDiff(index + 1, ratio, maximum, str(image_path), left.size, right.size), pixels
 
 
 def compare_pdfs(
@@ -111,6 +127,7 @@ def compare_pdfs(
     dpi: int = 120,
     threshold: int = 12,
     tolerance: float = 0.002,
+    progress=None,
 ) -> PdfVisualReport:
     before = Path(before_path).expanduser().resolve()
     after = Path(after_path).expanduser().resolve()
@@ -125,37 +142,21 @@ def compare_pdfs(
     if not 0 <= tolerance <= 1:
         raise ValueError("tolerance must be between 0 and 1.")
     output.mkdir(parents=True, exist_ok=True)
-    before_pages = _render_pages(before, dpi=dpi)
-    after_pages = _render_pages(after, dpi=dpi)
-    count = max(len(before_pages), len(after_pages))
-    from PIL import Image
-
     results: list[PageVisualDiff] = []
     weighted_changed = 0.0
     total_pixels = 0
-    for index in range(count):
-        left = before_pages[index] if index < len(before_pages) else Image.new(
-            "RGB", after_pages[index].size, "white"
-        )
-        right = after_pages[index] if index < len(after_pages) else Image.new(
-            "RGB", before_pages[index].size, "white"
-        )
-        ratio, maximum, heatmap = _compare_images(left, right, threshold=threshold)
-        image_path = output / f"page-{index + 1:03d}-diff.png"
-        heatmap.save(image_path, format="PNG", optimize=True)
-        pixels = max(left.width, right.width) * max(left.height, right.height)
-        weighted_changed += ratio * pixels
-        total_pixels += pixels
-        results.append(
-            PageVisualDiff(
-                index + 1,
-                ratio,
-                maximum,
-                str(image_path),
-                left.size,
-                right.size,
-            )
-        )
+    with _document(before) as left, _document(after) as right:
+        same_count = len(left) == len(right)
+        count = max(len(left), len(right))
+        for index in range(count):
+            checkpoint()
+            result, pixels = _page_diff(left, right, index, dpi, threshold, output)
+            weighted_changed += result.changed_ratio * pixels
+            total_pixels += pixels
+            results.append(result)
+            if progress:
+                progress(int((index + 1) * 99 / count), f"PDF {index + 1}/{count}")
+    checkpoint()
     report = PdfVisualReport(
         str(before),
         str(after),
@@ -165,10 +166,6 @@ def compare_pdfs(
         weighted_changed / max(1, total_pixels),
     )
     same_geometry = all(page.before_size == page.after_size for page in results)
-    report.passed = (
-        len(before_pages) == len(after_pages)
-        and same_geometry
-        and report.changed_ratio <= tolerance
-    )
+    report.passed = same_count and same_geometry and report.changed_ratio <= tolerance
     write_json_report(output / "visual-comparison.json", report.to_dict())
     return report

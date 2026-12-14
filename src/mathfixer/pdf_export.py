@@ -9,6 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .core.tasks import checkpoint
+from .pandoc_backend import _run_bounded as run_child
+
 ProgressCallback = Callable[[int, str], None]
 
 
@@ -46,31 +49,15 @@ def _powershell() -> str | None:
     return shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
 
 
-def _run_bounded(command: list[str], *, timeout: int, engine_name: str) -> subprocess.CompletedProcess[str]:
-    process = subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+def _run_bounded(
+    command: list[str], *, timeout: int, engine_name: str
+) -> subprocess.CompletedProcess[str]:
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        return run_child(command, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        if os.name == "nt" and shutil.which("taskkill"):
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True,
-                check=False,
-            )
-        else:
-            process.kill()
-        process.communicate()
         raise PdfExportError(
             f"{engine_name} exceeded the {timeout}-second PDF timeout and was stopped."
         ) from exc
-    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def _export_with_word(source: Path, output: Path, timeout: int) -> None:
@@ -79,7 +66,7 @@ def _export_with_word(source: Path, output: Path, timeout: int) -> None:
     executable = _powershell()
     if not executable:
         raise PdfExportError("PowerShell was not found.")
-    script = r'''
+    script = r"""
 param([string]$InputPath, [string]$OutputPath)
 $ErrorActionPreference = "Stop"
 $word = $null
@@ -101,7 +88,7 @@ finally {
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()
 }
-'''
+"""
     with tempfile.TemporaryDirectory(prefix="mathfixer-word-pdf-") as directory:
         script_path = Path(directory, "export_pdf.ps1")
         script_path.write_text(script, encoding="utf-8-sig")
@@ -200,13 +187,17 @@ def export_docx_to_pdf(
     # LibreOffice's macro policy varies by installation. For macro-enabled input,
     # only Word automation with AutomationSecurityForceDisable is accepted.
     if source.suffix.lower() == ".docm" and normalized_engine == "libreoffice":
-        raise PdfExportError("DOCM PDF export requires Microsoft Word so macros can be force-disabled.")
+        raise PdfExportError(
+            "DOCM PDF export requires Microsoft Word so macros can be force-disabled."
+        )
 
     order = [normalized_engine]
     if normalized_engine == "auto":
         if source.suffix.lower() == ".docm":
             if os.name != "nt":
-                raise PdfExportError("Secure DOCM PDF export is available only with Microsoft Word on Windows.")
+                raise PdfExportError(
+                    "Secure DOCM PDF export is available only with Microsoft Word on Windows."
+                )
             order = ["word"]
         else:
             order = ["word", "libreoffice"] if os.name == "nt" else ["libreoffice"]
@@ -226,6 +217,7 @@ def export_docx_to_pdf(
                 else:
                     _export_with_libreoffice(source, temp_path, timeout)
                 pages, size_bytes = _validate_pdf(temp_path)
+                checkpoint()
                 os.replace(temp_path, target)
                 if progress:
                     progress(99, "PDF validated")

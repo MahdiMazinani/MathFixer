@@ -16,6 +16,7 @@ from zipfile import BadZipFile, ZipFile
 
 from lxml import etree
 
+from .core.tasks import Cancelled, checkpoint
 from .models import ConversionWarning, FormulaCandidate
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -56,7 +57,9 @@ def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=5)
 
 
-def _run_bounded(command: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
+def _run_bounded(
+    command: list[str], *, timeout: float, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run a console child with file-backed output and deterministic timeout cleanup."""
     startupinfo = None
     creationflags = 0
@@ -72,8 +75,10 @@ def _run_bounded(command: list[str], *, timeout: float) -> subprocess.CompletedP
         popen_options["start_new_session"] = True
 
     with tempfile.TemporaryFile() as stdout_log, tempfile.TemporaryFile() as stderr_log:
+        checkpoint()
         process = subprocess.Popen(
             command,
+            cwd=cwd,
             stdout=stdout_log,
             stderr=stderr_log,
             startupinfo=startupinfo,
@@ -81,10 +86,20 @@ def _run_bounded(command: list[str], *, timeout: float) -> subprocess.CompletedP
             **popen_options,
         )
         try:
-            return_code = process.wait(timeout=max(0.1, timeout))
-        except subprocess.TimeoutExpired as exc:
+            deadline = time.monotonic() + max(0.1, timeout)
+            while True:
+                checkpoint()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    return_code = process.wait(timeout=min(remaining, 0.15))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except (Cancelled, subprocess.TimeoutExpired):
             _stop_process_tree(process)
-            raise subprocess.TimeoutExpired(command, timeout) from exc
+            raise
         stdout_log.seek(0)
         stderr_log.seek(0)
         stdout = stdout_log.read().decode("utf-8", errors="replace")
@@ -298,7 +313,7 @@ class PandocBackend:
                 if end not in plain:
                     continue
                 nodes = paragraph.xpath(".//m:oMath", namespaces=NS)
-                if nodes:
+                if len(nodes) == 1 and plain.split() == [marker.group(0), end]:
                     converted[formula] = copy.deepcopy(nodes[0])
 
         return converted, warnings

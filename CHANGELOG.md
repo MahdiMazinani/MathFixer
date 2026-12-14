@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.0 — 2026-12-14
+
+- Consolidate the 2.1 to 2.3 work in a single release. API and plugin compatibility remain 2.0.
+- Protect project inputs and edited output directories. Share companion naming across both user interfaces.
+- Keep interval boundaries, Persian prose and literal code. Limit TeX repairs to active math spans and preserve UTF-8 CRLF offsets.
+- Add scan-only, checkable Word and TEX review, rendered local previews, context, editable overrides and cancellation.
+- Preserve AI findings and distinguish approved, applied, disabled, failed and out-of-scope items.
+- Compare PDF pages incrementally. Include reproducible Word and multi-file TeX examples and an alternate Windows x64 folder build.
+
 ## 2.0.8 — 2026-07-20
 
 - Fixed DOCX outputs that Google Docs could recover but Microsoft Word refused to open.

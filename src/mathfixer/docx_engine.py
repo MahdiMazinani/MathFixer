@@ -11,8 +11,10 @@ from zipfile import ZipFile
 
 from lxml import etree
 
+from .core.output_naming import validate_outputs
 from .core.reporting import write_html_report, write_json_report
 from .core.security import UnsafePackageError, parse_xml, validate_ooxml_archive
+from .core.tasks import Cancelled, checkpoint
 from .detector import detect_formulas
 from .models import (
     ConversionReport,
@@ -82,7 +84,7 @@ def _story_names(archive: ZipFile) -> list[str]:
 def _paragraph_child_text(child: etree._Element) -> str:
     """Return the text that contributes offsets for one direct paragraph child."""
     if child.tag == f"{W}r":
-        return "".join(child.xpath(".//w:t/text()", namespaces=NS))
+        return _run_text(child)
     if child.tag in INLINE_TEXT_WRAPPERS:
         return "".join(child.xpath("./w:r//w:t/text()", namespaces=NS))
     return ""
@@ -104,6 +106,52 @@ def _invalid_word_omml_placements(root: etree._Element) -> list[etree._Element]:
         ".//m:oMathPara[not(ancestor::w:p)] | .//m:oMath[not(ancestor::w:p)]",
         namespaces=NS,
     )
+
+
+def _simple_display(paragraph: etree._Element) -> bool:
+    for child in paragraph:
+        if child.tag == f"{W}pPr" or _paragraph_child_is_replaceable(child):
+            continue
+        if child.tag != f"{W}r" or any(
+            tag.tag not in ALLOWED_RUN_CHILDREN | DISCARDABLE_RUN_CHILDREN
+            and not (
+                tag.tag in {f"{W}br", f"{W}cr"}
+                and tag.get(f"{W}type", "textWrapping") == "textWrapping"
+            )
+            for tag in child
+        ):
+            return False
+    return True
+
+
+def _multiline(paragraphs, index, name, mode):
+    """Offer explicit, standalone display blocks for review without joining prose."""
+    opening = _paragraph_text(paragraphs[index]).strip()
+    closing = {r"\[": r"\]", "$$": "$$"}.get(opening)
+    if not closing or not _simple_display(paragraphs[index]):
+        return None
+    lines = [opening]
+    for end in range(index + 1, min(index + 65, len(paragraphs))):
+        node = paragraphs[end]
+        if node.getprevious() is not paragraphs[end - 1] or not _simple_display(node):
+            return None
+        line = _paragraph_text(node).strip()
+        if line == closing:
+            lines.append(line)
+            text = "\n".join(lines)
+            items = detect_formulas(text, part=name, paragraph_index=index, mode=mode)
+            if len(items) == 1 and items[0].source == text and items[0].normalized:
+                candidate = items[0]
+                candidate.paragraph_end = end
+                candidate.repairs.append("Combine display lines, preserving paragraph boundaries")
+                candidate.enabled = False
+                candidate.review_level = "review"
+                return candidate
+            return None
+        if "$" in line or r"\[" in line or r"\]" in line:
+            return None
+        lines.append(line)
+    return None
 
 
 def scan_document(
@@ -132,10 +180,26 @@ def scan_document(
                 continue
             report.already_native += _count_native_math(root)
             paragraphs = root.xpath(".//w:p", namespaces=NS)
+            code_fence = False
+            consumed = -1
             for paragraph_index, paragraph in enumerate(paragraphs):
+                checkpoint()
                 report.scanned_paragraphs += 1
+                if paragraph_index <= consumed:
+                    continue
                 # Existing equations are preserved; ordinary text in the same paragraph may still be scanned.
                 text = _paragraph_text(paragraph)
+                if text.strip().startswith(chr(96) * 3) and text.count(chr(96) * 3) == 1:
+                    code_fence = not code_fence
+                    continue
+                if code_fence:
+                    continue
+                if text.strip() in {"$$", r"\["}:
+                    block = _multiline(paragraphs, paragraph_index, name, mode)
+                    if block is not None:
+                        report.candidates.append(block)
+                        consumed = block.paragraph_end
+                        continue
                 report.candidates.extend(
                     detect_formulas(
                         text,
@@ -158,8 +222,7 @@ def _run_is_safe(run: etree._Element) -> bool:
     if run.tag != f"{W}r":
         return False
     return all(
-        child.tag in ALLOWED_RUN_CHILDREN or child.tag in DISCARDABLE_RUN_CHILDREN
-        for child in run
+        child.tag in ALLOWED_RUN_CHILDREN or child.tag in DISCARDABLE_RUN_CHILDREN for child in run
     )
 
 
@@ -168,7 +231,11 @@ def _paragraph_child_is_replaceable(child: etree._Element) -> bool:
 
 
 def _run_text(run: etree._Element) -> str:
-    return "".join(run.xpath(".//w:t/text()", namespaces=NS))
+    return "".join(
+        "\n" if node.tag in {f"{W}br", f"{W}cr"} else (node.text or "")
+        for node in run
+        if node.tag in {f"{W}t", f"{W}br", f"{W}cr"}
+    )
 
 
 def _clone_run_with_text(run: etree._Element, text: str) -> etree._Element | None:
@@ -190,6 +257,17 @@ def _replace_span(
     candidate: FormulaCandidate,
     omath: etree._Element,
 ) -> tuple[bool, str, bool]:
+    if (
+        "\n" in candidate.source
+        and candidate.display
+        and _simple_display(paragraph)
+        and _paragraph_text(paragraph).strip() == candidate.source.strip()
+    ):
+        for node in list(paragraph):
+            if node.tag != f"{W}pPr":
+                paragraph.remove(node)
+        paragraph.append(copy.deepcopy(omath))
+        return True, "", True
     children = list(paragraph)
     cursor = 0
     ranges: list[tuple[int, int, int, etree._Element]] = []
@@ -209,7 +287,11 @@ def _replace_span(
     last_start, _, last_index, last_run = last
     affected = children[first_index : last_index + 1]
     if not affected or any(not _paragraph_child_is_replaceable(child) for child in affected):
-        return False, "formula crosses a field, hyperlink, bookmark, drawing, or complex Word run", False
+        return (
+            False,
+            "formula crosses a field, hyperlink, bookmark, drawing, or complex Word run",
+            False,
+        )
 
     # Word requires both m:oMathPara and m:oMath to remain inside a w:p. A display
     # equation that owns the complete paragraph therefore replaces the paragraph's
@@ -306,7 +388,9 @@ def _validate_output(
         "tracked_changes",
         "sections",
     )
-    structures = {field: getattr(before, field) == getattr(after, field) for field in structure_fields}
+    structures = {
+        field: getattr(before, field) == getattr(after, field) for field in structure_fields
+    }
     unchanged_parts = all(
         after.unchanged_crc.get(name) == crc for name, crc in before.unchanged_crc.items()
     )
@@ -315,8 +399,7 @@ def _validate_output(
     )
     relationship_parts = [name for name in before.unchanged_crc if name.endswith(".rels")]
     relationships_preserved = all(
-        after.unchanged_crc.get(name) == before.unchanged_crc[name]
-        for name in relationship_parts
+        after.unchanged_crc.get(name) == before.unchanged_crc[name] for name in relationship_parts
     )
     package_ok = before.entries == after.entries
     native_math_before = 0
@@ -388,9 +471,23 @@ def convert_document(
     source = Path(input_path).expanduser().resolve()
     target = Path(output_path).expanduser().resolve()
     if source == target:
-        raise ValueError("Output must be a different file. MathFixer never overwrites the source document.")
+        raise ValueError(
+            "Output must be a different file. MathFixer never overwrites the source document."
+        )
     if target.exists() and not overwrite:
         raise FileExistsError(target)
+    if source.suffix.lower() != target.suffix.lower():
+        raise ValueError("Keep the original Word file type.")
+    validate_outputs(
+        [source],
+        [
+            target,
+            report_path,
+            html_report_path,
+            (pdf_output_path or target.with_suffix(".pdf")) if create_pdf else None,
+        ],
+        overwrite=overwrite,
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
 
     scan = scan_document(source, mode=mode, progress=progress)
@@ -406,6 +503,21 @@ def convert_document(
                 candidate.normalized = override.strip()
                 if "edited in preview" not in candidate.repairs:
                     candidate.repairs.append("edited in preview")
+    for candidate in report.candidates:
+        if not candidate.enabled:
+            if enabled_candidate_ids is None and candidate.review_level != "automatic":
+                candidate.status = "needs_review"
+                report.warnings.append(
+                    ConversionWarning(
+                        "REVIEW_REQUIRED",
+                        "Review before converting this inferred or ambiguous formula.",
+                        candidate.part,
+                        candidate.paragraph_index,
+                        candidate.source,
+                    )
+                )
+            else:
+                candidate.status = "disabled"
     selected = [item for item in report.candidates if item.enabled]
     report.skipped = report.detected - len(selected)
     converted: dict[str, etree._Element] = {}
@@ -429,9 +541,15 @@ def convert_document(
         _progress(progress, 62, "No convertible formulas found; preserving the document")
     report.warnings.extend(warnings)
     missing = [item for item in selected if item.candidate_id not in converted]
+    report.skipped += len(missing)
+    for candidate in missing:
+        candidate.status = "failed"
+        candidate.detail = "Pandoc could not convert this formula."
     if missing and fail_on_formula_error:
         raise ConversionAbortedError(
             f"Atomic conversion stopped: {len(missing)} formula(s) could not be converted. "
+            f"{missing[0].part}, paragraph {missing[0].paragraph_index + 1}: {missing[0].source[:120]}. "
+            f"{warnings[0].message if warnings else ''} "
             "The source document was not changed. Review the detected items, disable or correct "
             "the failed candidates, and retry."
         )
@@ -449,23 +567,43 @@ def convert_document(
         for candidate in candidates:
             grouped.setdefault(candidate.paragraph_index, []).append(candidate)
         for paragraph_index, paragraph_candidates in grouped.items():
+            checkpoint()
             paragraph = paragraphs[paragraph_index]
             before_text = _paragraph_text(paragraph)
             expected_text = before_text
             paragraph_block_replaced = False
-            for candidate in sorted(paragraph_candidates, key=lambda item: item.start, reverse=True):
-                ok, reason, block_replaced = _replace_span(
-                    paragraph, candidate, converted[candidate.candidate_id]
-                )
+            for candidate in sorted(
+                paragraph_candidates, key=lambda item: item.start, reverse=True
+            ):
+                if candidate.paragraph_end is not None:
+                    block = paragraphs[paragraph_index : candidate.paragraph_end + 1]
+                    original = "\n".join(_paragraph_text(p).strip() for p in block)
+                    if original != candidate.source or not all(_simple_display(p) for p in block):
+                        raise ConversionAbortedError("Display block changed after scanning.")
+                    for para in block:
+                        for node in list(para):
+                            if node.tag != f"{W}pPr":
+                                para.remove(node)
+                    paragraph.append(copy.deepcopy(converted[candidate.candidate_id]))
+                    ok, reason, block_replaced = True, "", True
+                else:
+                    ok, reason, block_replaced = _replace_span(
+                        paragraph, candidate, converted[candidate.candidate_id]
+                    )
                 if ok:
-                    expected_text = expected_text[: candidate.start] + expected_text[candidate.end :]
+                    expected_text = (
+                        expected_text[: candidate.start] + expected_text[candidate.end :]
+                    )
                     paragraph_block_replaced = paragraph_block_replaced or block_replaced
+                    candidate.status = "converted"
                     report.converted += 1
                 else:
                     if fail_on_formula_error:
                         raise ConversionAbortedError(
-                            f"Atomic conversion stopped in {part}, paragraph {paragraph_index}: {reason}."
+                            f"Atomic conversion stopped in {part}, paragraph {paragraph_index + 1}: {reason}."
                         )
+                    candidate.status = "failed"
+                    candidate.detail = reason
                     report.skipped += 1
                     report.warnings.append(
                         ConversionWarning(
@@ -508,11 +646,18 @@ def convert_document(
     try:
         with ZipFile(source) as original, ZipFile(temp_path, "w") as output:
             for info in original.infolist():
-                data = modified.get(info.filename, original.read(info.filename))
+                checkpoint()
+                data = (
+                    modified[info.filename]
+                    if info.filename in modified
+                    else original.read(info.filename)
+                )
                 output.writestr(info, data)
         report.validation = _validate_output(source, temp_path, set(modified), report.converted)
         if not report.validation.get("valid"):
-            raise ConversionAbortedError("Package-preservation validation failed; no output was published.")
+            raise ConversionAbortedError(
+                "Package-preservation validation failed; no output was published."
+            )
         if create_pdf:
             pdf_target = (
                 Path(pdf_output_path).expanduser().resolve()
@@ -538,6 +683,8 @@ def convert_document(
                     timeout=pdf_timeout,
                     progress=progress,
                 )
+            except Cancelled:
+                raise
             except Exception as exc:
                 if fail_on_pdf_error:
                     raise
@@ -549,6 +696,7 @@ def convert_document(
                 )
                 if progress:
                     progress(99, "PDF export failed; publishing the validated Word file")
+        checkpoint()
         os.replace(temp_path, target)
         if pdf_result is not None and pdf_temp_path is not None and pdf_target is not None:
             os.replace(pdf_temp_path, pdf_target)
@@ -563,6 +711,7 @@ def convert_document(
         report.pdf_pages = pdf_result.pages
         report.pdf_size_bytes = pdf_result.size_bytes
 
+    report.repaired = sum(bool(c.repairs) and c.status == "converted" for c in report.candidates)
     report.success = True
     data = report.to_dict()
     try:
@@ -571,8 +720,6 @@ def convert_document(
         if html_report_path:
             write_html_report(Path(html_report_path), data, language=report_language)
     except OSError as exc:
-        report.warnings.append(
-            ConversionWarning(code="REPORT_WRITE_FAILED", message=str(exc))
-        )
+        report.warnings.append(ConversionWarning(code="REPORT_WRITE_FAILED", message=str(exc)))
     _progress(progress, 100, "Conversion and validation completed")
     return report

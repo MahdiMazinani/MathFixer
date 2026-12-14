@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 from . import __version__
+from .core.output_naming import plan_output, plan_project, validate_outputs
+from .core.reporting import write_json_report
 from .docx_engine import convert_document, scan_document
 from .features.ai_assistant import analyze_latex_with_configured_provider
 from .features.collaboration import create_review_bundle
@@ -46,32 +47,51 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"MathFixer {__version__}")
     subparsers = parser.add_subparsers(dest="command")
 
-    scan = subparsers.add_parser("scan", help="detect Word formulas or LaTeX project issues without writing output")
+    scan = subparsers.add_parser(
+        "scan", help="detect Word formulas or LaTeX project issues without writing output"
+    )
     scan.add_argument("input", type=Path)
     scan.add_argument("--mode", type=_mode, default=DetectionMode.BALANCED)
     scan.add_argument("--json", dest="json_path", type=Path, help="write the full scan report")
-    scan.add_argument("--thesis-profile", choices=[item.key for item in THESIS_PROFILES], default="generic")
-    scan.add_argument("--template-adapter", type=Path, help="apply a user-provided template adapter JSON")
+    scan.add_argument(
+        "--thesis-profile", choices=[item.key for item in THESIS_PROFILES], default="generic"
+    )
+    scan.add_argument(
+        "--template-adapter", type=Path, help="apply a user-provided template adapter JSON"
+    )
     scan.add_argument(
         "--ai-provider",
         choices=["openai", "openai-compatible", "ollama"],
         help="explicitly opt in to an AI provider configured through environment variables",
     )
 
-    convert = subparsers.add_parser("convert", help="repair one or more DOCX, DOCM, or TEX documents")
+    convert = subparsers.add_parser(
+        "convert", help="repair one or more DOCX, DOCM, or TEX documents"
+    )
     convert.add_argument("inputs", nargs="+", type=Path)
     convert.add_argument("--output-dir", "-o", type=Path)
     convert.add_argument("--suffix", default="_mathfixed")
     convert.add_argument("--mode", type=_mode, default=DetectionMode.BALANCED)
     convert.add_argument("--pandoc", type=str)
+    convert.add_argument(
+        "--approve",
+        action="append",
+        default=[],
+        metavar="CANDIDATE_ID",
+        help="also accept this reviewed Word candidate from scan --json",
+    )
     convert.add_argument("--overwrite", action="store_true")
     convert.add_argument(
         "--continue-on-error",
         action="store_true",
         help="publish successfully converted formulas even when another formula fails",
     )
-    convert.add_argument("--report", action="store_true", help="write HTML and JSON reports next to each output")
-    convert.add_argument("--pdf", action="store_true", help="also export a PDF from the repaired DOCX")
+    convert.add_argument(
+        "--report", action="store_true", help="write HTML and JSON reports next to each output"
+    )
+    convert.add_argument(
+        "--pdf", action="store_true", help="also export a PDF from the repaired DOCX"
+    )
     convert.add_argument(
         "--pdf-engine",
         choices=["auto", "word", "libreoffice"],
@@ -79,10 +99,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="PDF engine; auto prefers Microsoft Word on Windows",
     )
     convert.add_argument("--quiet", action="store_true")
-    convert.add_argument("--thesis-profile", choices=[item.key for item in THESIS_PROFILES], default="generic")
+    convert.add_argument(
+        "--thesis-profile", choices=[item.key for item in THESIS_PROFILES], default="generic"
+    )
     convert.add_argument("--template-adapter", type=Path)
 
-    word_to_latex = subparsers.add_parser("word-to-latex", help="export a Word document to standalone LaTeX")
+    word_to_latex = subparsers.add_parser(
+        "word-to-latex", help="export a Word document to standalone LaTeX"
+    )
     word_to_latex.add_argument("input", type=Path)
     word_to_latex.add_argument("output", type=Path)
     word_to_latex.add_argument("--pandoc", type=str)
@@ -117,7 +141,9 @@ def _build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--threshold", type=int, default=12)
     compare.add_argument("--tolerance", type=float, default=0.002)
 
-    plugins = subparsers.add_parser("plugins", help="list discovered plugins or validate an adapter")
+    plugins = subparsers.add_parser(
+        "plugins", help="list discovered plugins or validate an adapter"
+    )
     plugins.add_argument("--template-adapter", type=Path)
 
     bundle = subparsers.add_parser("review-bundle", help="create a portable offline review bundle")
@@ -135,7 +161,7 @@ def _launch_gui() -> int:
         from .gui import run
     except ImportError as exc:
         print(
-            "The desktop dependency is missing. Install it with: pip install 'mathfixer[gui]'",
+            "The desktop dependency is missing. Install it with: pip install 'word-mathfixer[gui]'",
             file=sys.stderr,
         )
         print(str(exc), file=sys.stderr)
@@ -181,14 +207,17 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             parser.error("project-convert input must be DOCX, DOCM, or TEX")
-        print(f"OK  {result.input_path} -> {result.output_path} ({len(result.media_files)} media file(s))")
+        print(
+            f"OK  {result.input_path} -> {result.output_path} ({len(result.media_files)} media file(s))"
+        )
         return 0
     if args.command == "project-repair":
-        report_json = args.output_dir.with_suffix(".report.json") if args.report else None
-        report_html = args.output_dir.with_suffix(".report.html") if args.report else None
+        destination, report_json, report_html = plan_project(
+            args.output_dir, overwrite=args.overwrite, reports=args.report
+        )
         report = repair_latex_workspace(
             args.main_tex,
-            args.output_dir,
+            destination,
             overwrite=args.overwrite,
             create_pdf=args.pdf,
             report_path=report_json,
@@ -208,7 +237,9 @@ def main(argv: list[str] | None = None) -> int:
             tolerance=args.tolerance,
         )
         state = "PASS" if report.passed else "CHANGED"
-        print(f"{state}  {report.changed_ratio:.4%} visual difference across {len(report.pages)} page(s)")
+        print(
+            f"{state}  {report.changed_ratio:.4%} visual difference across {len(report.pages)} page(s)"
+        )
         return 0 if report.passed else 1
     if args.command == "plugins":
         manager = PluginManager().discover()
@@ -232,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"OK  {result.path} ({len(result.files)} bundled file(s))")
         return 0
     if args.command == "scan":
+        if args.json_path:
+            validate_outputs([args.input], [args.json_path], overwrite=False)
         if args.input.suffix.lower() == ".tex":
             report = analyze_latex(
                 args.input,
@@ -255,13 +288,17 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     )
                 report.detected = len(report.changes) + len(report.findings)
-            print(f"{args.input.name}: {report.detected} issue(s), {len(report.changes)} automatic repair(s)")
+            print(
+                f"{args.input.name}: {report.detected} issue(s), {len(report.changes)} automatic repair(s)"
+            )
             for change in report.changes:
-                print(f"  line {change.line}: {change.before!r} -> {change.after!r} ({change.reason})")
+                print(
+                    f"  line {change.line}: {change.before!r} -> {change.after!r} ({change.reason})"
+                )
             for finding in report.findings:
                 print(f"  {finding.severity.upper()} {finding.code}: {finding.message}")
             if args.json_path:
-                args.json_path.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+                write_json_report(args.json_path, report.to_dict())
             return 0
         report = scan_document(args.input, mode=args.mode, progress=_progress).report
         print(
@@ -272,18 +309,30 @@ def main(argv: list[str] | None = None) -> int:
             repairs = "; ".join(candidate.repairs) or "none"
             print(
                 f"  p{candidate.paragraph_index + 1:<4} {candidate.kind.value:<18} "
-                f"{candidate.confidence:>5.0%}  {candidate.source[:90]!r}  repairs={repairs}"
+                f"{candidate.review_level}  {candidate.source[:90]!r}  repairs={repairs}"
             )
         if args.json_path:
-            args.json_path.write_text(
-                json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            write_json_report(args.json_path, report.to_dict())
         return 0
 
     failures = 0
+    reserved = {path.resolve() for path in args.inputs}
     for input_path in args.inputs:
         output_dir = (args.output_dir or input_path.parent).resolve()
-        output = output_dir / f"{input_path.stem}{args.suffix}{input_path.suffix.lower()}"
+        try:
+            output = plan_output(
+                input_path,
+                output_dir,
+                args.suffix,
+                overwrite=args.overwrite,
+                reports=args.report,
+                pdf=args.pdf,
+                reserved=reserved,
+            )
+        except ValueError as exc:
+            print(f"ERROR  {input_path}: {exc}", file=sys.stderr)
+            failures += 1
+            continue
         report_path = output.with_suffix(".report.json") if args.report else None
         html_report_path = output.with_suffix(".report.html") if args.report else None
         try:
@@ -298,11 +347,22 @@ def main(argv: list[str] | None = None) -> int:
                     thesis_profile=args.thesis_profile,
                     template_adapter_path=args.template_adapter,
                 )
-                print(f"OK  {input_path.name} -> {output} ({report.converted}/{report.detected} repaired)")
+                print(
+                    f"OK  {input_path.name} -> {output} ({report.converted}/{report.detected} repaired)"
+                )
                 continue
+            selected = None
+            if args.approve:
+                candidates = scan_document(input_path, mode=args.mode).report.candidates
+                selected = {
+                    c.candidate_id
+                    for c in candidates
+                    if c.enabled or c.candidate_id in args.approve
+                }
             report = convert_document(
                 input_path,
                 output,
+                enabled_candidate_ids=selected,
                 mode=args.mode,
                 pandoc_path=args.pandoc,
                 overwrite=args.overwrite,
@@ -318,8 +378,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"({report.converted}/{report.detected} converted, {len(report.warnings)} warning(s))"
             )
             if report.pdf_path:
-                print(f"PDF {report.pdf_path} ({report.pdf_pages or '?'} page(s), {report.pdf_engine})")
-        except Exception as exc:  # CLI boundary: report a clean per-file error and keep the batch moving.
+                print(
+                    f"PDF {report.pdf_path} ({report.pdf_pages or '?'} page(s), {report.pdf_engine})"
+                )
+        except (
+            Exception
+        ) as exc:  # CLI boundary: report a clean per-file error and keep the batch moving.
             failures += 1
             print(f"ERROR  {input_path}: {exc}", file=sys.stderr)
     return 1 if failures else 0

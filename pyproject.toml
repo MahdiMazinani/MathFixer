@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "word-mathfixer"
-version = "2.0.8"
+version = "2.3.0"
 description = "Smart formula repair and scientific document assistant for Word, LaTeX, and Persian theses"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -34,7 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6-Essentials>=6.7,<7"]
+gui = ["PySide6-Essentials>=6.7,<7", "ziamath>=0.13,<0.14"]
 dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "pyinstaller>=6.8"]
 
 [project.urls]

@@ -40,7 +40,14 @@
 - OpenAI, OpenAI-compatible private and Ollama provider adapters
 - Offline review bundles and an opt-in user-configured collaboration-service boundary
 
-## After v2.0
+## v2.3.0 — consolidated local workflow
+
+- Scan and review before conversion, select or edit proposed changes, then cancel remaining work if needed.
+- Protect source directories, mixed batch reports, mathematical notation and Persian prose.
+- Compare PDF page pairs incrementally and preserve per-item outcomes.
+- Retain the collaboration integration and plugin API. Further expansion is deferred.
+
+## After v2.3
 
 - Expand deterministic repair rules only when regression fixtures prove safety.
 - Add officially licensed institutional adapters when maintainers receive redistribution permission.

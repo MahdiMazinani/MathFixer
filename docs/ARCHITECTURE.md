@@ -1,6 +1,6 @@
 # Architecture
 
-MathFixer 2.0 separates stable document services from optional product features. Existing public imports remain compatible while API v2 exposes project-level workflows.
+MathFixer 2.3 separates stable document services from optional product features. Existing public imports remain compatible while API v2 exposes project-level workflows.
 
 ```text
 mathfixer/
@@ -28,7 +28,18 @@ mathfixer/
 ├── pandoc_backend.py        isolated math-fragment compiler
 ├── docx_engine.py           OOXML scan, patch and preservation audit
 ├── pdf_export.py            macro-safe Word/LibreOffice PDF boundary
-├── gui.py                   desktop orchestration and presentation
+├── gui.py                   stable desktop entry points
+├── main_window.py           desktop orchestration and controls
+├── preview.py               shared review table and local SVG preview
+├── conversion_service.py    desktop adapters for the CLI and API engines
+├── queue_manager.py         per-document choices and applied totals
+├── workers.py               background tasks and cancellation
+├── settings.py              desktop preferences
+├── styles.py                light and dark themes
+├── features/tex_regions.py  offset-preserving TeX source views
+├── core/project_output.py   staged directory ownership and publication
+├── core/output_naming.py    shared batch output plans
+├── core/tasks.py            cooperative cancellation scope
 └── cli.py                   automation interface
 ```
 

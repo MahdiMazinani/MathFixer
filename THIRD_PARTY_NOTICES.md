@@ -39,3 +39,17 @@ must preserve the notices for the exact bundled versions.
 - Pillow: https://github.com/python-pillow/Pillow
 - pypdf: https://github.com/py-pdf/pypdf
 - pypdfium2 and PDFium notices: https://github.com/pypdfium2-team/pypdfium2
+
+## Preview and embeddable distribution
+
+The equation preview uses ZiaMath, ZiaFont and latex2mathml. The Windows folder
+distribution also includes the CPython embeddable runtime and the Pandoc executable
+from the pypandoc-binary distribution. Component metadata, bundled fonts, licenses
+and the Pandoc copyright file are retained under runtime. The launcher source is
+in scripts/portable_launcher.c. See docs/PORTABLE.md for exact package versions.
+
+- https://pypi.org/project/ziamath/
+- https://pypi.org/project/ziafont/
+- https://pypi.org/project/latex2mathml/
+- https://pypi.org/project/pypandoc-binary/
+- https://www.python.org/downloads/release/python-31210/

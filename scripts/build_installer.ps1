@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "2.0.8",
+    [string]$Version = "2.3.0",
     [string]$CertificatePath = "",
     [string]$CertificatePassword = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com"

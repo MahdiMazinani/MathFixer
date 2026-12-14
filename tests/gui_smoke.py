@@ -85,7 +85,13 @@ def main() -> None:
     window = MainWindow()
     assert window.ai_provider.currentData() == "off"
     assert window.thesis_profile.currentData() == "generic"
-    assert not hasattr(window, "scan_button")
+    assert not window.latex_project_checkbox.isChecked()
+    assert not window.overwrite_checkbox.isChecked()
+    assert not window.scan_only_button.isEnabled()
+    assert not window.cancel_button.isEnabled()
+    from mathfixer.preview import render_formula
+
+    assert not render_formula(r"\frac{1}{2}").isNull()
 
     run_real_conversion(app)
 

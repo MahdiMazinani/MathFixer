@@ -4,7 +4,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.tasks import checkpoint
 from .citations import BIB_ENTRY_PATTERN, CITE_PATTERN, LABEL_PATTERN, REF_PATTERN
+from .tex_regions import active_source
 
 INCLUDE_PATTERN = re.compile(r"\\(?:input|include|subfile)\s*\{([^}]+)\}")
 BIBLIOGRAPHY_PATTERN = re.compile(r"\\bibliography\s*\{([^}]+)\}")
@@ -16,6 +18,7 @@ class SourceUnit:
     path: Path
     relative_path: str
     text: str
+    active: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,9 +75,9 @@ def _resolve_tex(reference: str, *, parent: Path, root: Path) -> Path | None:
 
 def _declared_bibliographies(unit: SourceUnit, root: Path) -> list[Path]:
     values: list[str] = []
-    for group in BIBLIOGRAPHY_PATTERN.findall(unit.text):
+    for group in BIBLIOGRAPHY_PATTERN.findall(unit.active):
         values.extend(part.strip() for part in group.split(","))
-    values.extend(item.strip() for item in ADD_BIB_RESOURCE_PATTERN.findall(unit.text))
+    values.extend(item.strip() for item in ADD_BIB_RESOURCE_PATTERN.findall(unit.active))
     result: list[Path] = []
     for value in values:
         if not value or "\\" in value:
@@ -106,6 +109,7 @@ def build_latex_workspace(
     total_bytes = 0
 
     while pending:
+        checkpoint()
         path = pending.pop(0)
         if path in visited:
             continue
@@ -115,12 +119,14 @@ def build_latex_workspace(
         total_bytes += len(payload)
         if total_bytes > max_total_bytes:
             raise ValueError("LaTeX project source exceeds the configured safety limit.")
-        text = payload.decode("utf-8", errors="replace")
+        text = payload.decode("utf-8")
         visited.add(path)
-        unit = SourceUnit(path=path, relative_path=_relative(path, root), text=text)
+        unit = SourceUnit(
+            path=path, relative_path=_relative(path, root), text=text, active=active_source(text)
+        )
         workspace.sources.append(unit)
 
-        for match in INCLUDE_PATTERN.finditer(text):
+        for match in INCLUDE_PATTERN.finditer(unit.active):
             resolved = _resolve_tex(match.group(1), parent=path.parent, root=root)
             if resolved is None:
                 workspace.findings.append(
@@ -171,18 +177,18 @@ def _cross_reference_findings(workspace: LatexWorkspace) -> list[WorkspaceFindin
     citations: list[tuple[str, str, int]] = []
     references: list[tuple[str, str, int]] = []
     for unit in workspace.sources:
-        for match in LABEL_PATTERN.finditer(unit.text):
+        for match in LABEL_PATTERN.finditer(unit.active):
             labels.setdefault(match.group(1).strip(), []).append(
                 (unit.relative_path, _line_number(unit.text, match.start()))
             )
-        for match in CITE_PATTERN.finditer(unit.text):
+        for match in CITE_PATTERN.finditer(unit.active):
             line = _line_number(unit.text, match.start())
             citations.extend(
                 (key.strip(), unit.relative_path, line)
                 for key in match.group(1).split(",")
                 if key.strip()
             )
-        for match in REF_PATTERN.finditer(unit.text):
+        for match in REF_PATTERN.finditer(unit.active):
             references.append(
                 (match.group(1).strip(), unit.relative_path, _line_number(unit.text, match.start()))
             )

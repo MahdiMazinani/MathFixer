@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from dataclasses import replace
 
 from .models import DetectionMode, FormulaCandidate, FormulaKind
 from .repair import repair_formula
@@ -10,11 +9,14 @@ _EXPLICIT_PATTERNS: tuple[tuple[re.Pattern[str], FormulaKind, bool, float], ...]
     (re.compile(r"\$\$(.+?)\$\$", re.DOTALL), FormulaKind.LATEX_DISPLAY, True, 0.99),
     (re.compile(r"\\\[(.+?)\\\]", re.DOTALL), FormulaKind.LATEX_DISPLAY, True, 0.99),
     (re.compile(r"\\\((.+?)\\\)", re.DOTALL), FormulaKind.LATEX_INLINE, False, 0.99),
-    (re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(.+?)(?<!\\)\$(?!\$)", re.DOTALL), FormulaKind.LATEX_INLINE, False, 0.98),
+    (
+        re.compile(r"(?<![\\$])\$(?!\$)((?:[^$\\]|\\.)+?)\$(?![\d$])", re.DOTALL),
+        FormulaKind.LATEX_INLINE,
+        False,
+        0.98,
+    ),
 )
-_ENVIRONMENT = re.compile(
-    r"\\begin\{(?P<name>[A-Za-z*]+)\}.*?\\end\{(?P=name)\}", re.DOTALL
-)
+_ENVIRONMENT = re.compile(r"\\begin\{(?P<name>[A-Za-z*]+)\}.*?\\end\{(?P=name)\}", re.DOTALL)
 _LATEX_COMMAND = re.compile(
     r"\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|lim|begin|matrix|vec|hat|widehat|bar|overline|underline|alpha|beta|gamma|delta|theta|lambda|mu|rho|sigma|phi|chi|omega|text|mathrm|mathbf|mathbb|left|right)\b"
 )
@@ -69,11 +71,33 @@ def _candidate(
     display: bool,
     confidence: float,
 ) -> FormulaCandidate:
+    formula = text[start:end]
+    markdown = start >= 2 and text[start - 2 : start] == text[end : end + 2] == "**"
+    if markdown:
+        start -= 2
+        end += 2
     source = text[start:end]
     normalized, repairs = repair_formula(
-        source,
+        formula,
         plain_math=kind in {FormulaKind.UNICODE_MATH, FormulaKind.PLAIN_EQUATION},
     )
+    if markdown:
+        repairs.append("Unwrapped Markdown emphasis around a complete formula")
+    structural = any(
+        value.startswith(("removed", "closed", "inferred", "restored")) for value in repairs
+    )
+    if kind == FormulaKind.LATEX_BROKEN or structural or not normalized:
+        level = "ambiguous"
+    elif "\n" in formula or kind in (
+        FormulaKind.LATEX_RAW,
+        FormulaKind.UNICODE_MATH,
+        FormulaKind.PLAIN_EQUATION,
+    ):
+        level = "review"
+    else:
+        level = "automatic"
+    if re.search(r"\\(?:left|right)(?:\.|\\[{}])", source) and structural:
+        normalized = formula.strip("$")
     return FormulaCandidate(
         part=part,
         paragraph_index=paragraph_index,
@@ -85,6 +109,9 @@ def _candidate(
         display=display,
         confidence=confidence,
         repairs=repairs,
+        review_level=level,
+        enabled=level == "automatic",
+        context=text[max(0, start - 60) : end + 60],
     )
 
 
@@ -104,26 +131,26 @@ def detect_formulas(
     if not text.strip():
         return candidates
 
-    # Safe mode has a strict contract: only complete, explicit delimiters are accepted.
-    # Conservative repair of malformed delimiters belongs to balanced/aggressive modes.
-    if mode is not DetectionMode.SAFE and _is_broken_formula_paragraph(text):
-        start = len(text) - len(text.lstrip())
-        end = len(text.rstrip())
-        return [
-            _candidate(
-                text,
-                part,
-                paragraph_index,
-                start,
-                end,
-                FormulaKind.LATEX_BROKEN,
-                True,
-                0.92,
-            )
-        ]
-
+    # Do not interpret dollar signs inside pasted code as equation delimiters.
+    excluded = [m.span() for m in re.finditer(r"\x60{3}.*?\x60{3}|\x60[^\x60\n]*\x60", text, re.S)]
+    masked = re.sub(
+        r"\x60{3}.*?\x60{3}|\x60[^\x60\n]*\x60", lambda m: " " * len(m[0]), text, flags=re.S
+    )
+    # Currency tokens are not openers. Mask each token separately to avoid
+    # stealing a delimiter from another valid equation in the same paragraph.
+    masked = re.sub(
+        r"(?<![\\$])\$(?=\d[\d,.]*(?:\s+(?:to|and|or|تا|و)\s+\$|\s*$|[.!?]?$))",
+        " ",
+        masked,
+        flags=re.I,
+    )
+    masked = re.sub(r"(?<![\\$])\$(?=\d[\d,.]*(?:\s|[.!?]|$)(?![^$]*\$(?!\d)))", " ", masked)
     for pattern, kind, display, confidence in _EXPLICIT_PATTERNS:
-        for match in pattern.finditer(text):
+        for match in pattern.finditer(masked):
+            if any(match.start() < b and a < match.end() for a, b in excluded):
+                continue
+            if match[0].startswith("$") and not match[1].strip():
+                continue
             item = _candidate(
                 text,
                 part,
@@ -137,10 +164,55 @@ def detect_formulas(
             if not _overlaps(item, candidates):
                 candidates.append(item)
 
+    # Only join a damaged standalone block, never consume surrounding prose.
+    stripped = text.strip()
+    if (
+        mode is not DetectionMode.SAFE
+        and not excluded
+        and _is_broken_formula_paragraph(stripped)
+        and (
+            not candidates
+            or (
+                stripped.startswith("$$")
+                and stripped.endswith("$$")
+                and stripped.count("$$") % 2
+                and len(candidates) == 1
+            )
+        )
+        and masked == text
+    ):
+        start = len(text) - len(text.lstrip())
+        return [
+            _candidate(
+                text,
+                part,
+                paragraph_index,
+                start,
+                len(text.rstrip()),
+                FormulaKind.LATEX_BROKEN,
+                True,
+                0.0,
+            )
+        ]
     if mode is DetectionMode.SAFE:
         return sorted(candidates, key=lambda item: item.start)
 
-    for match in _ENVIRONMENT.finditer(text):
+    for match in _ENVIRONMENT.finditer(masked):
+        if match["name"].rstrip("*") not in {
+            "align",
+            "aligned",
+            "alignat",
+            "equation",
+            "cases",
+            "gather",
+            "matrix",
+            "bmatrix",
+            "pmatrix",
+            "multline",
+            "split",
+            "array",
+        }:
+            continue
         item = _candidate(
             text,
             part,
@@ -157,7 +229,7 @@ def detect_formulas(
     stripped = text.strip()
     leading = len(text) - len(text.lstrip())
     trailing = leading + len(stripped)
-    whole_available = not any(item.start < trailing and leading < item.end for item in candidates)
+    whole_available = not candidates and not excluded and masked == text
     score = _math_score(stripped)
 
     if whole_available and _LATEX_COMMAND.search(stripped) and score >= 4.0:
@@ -227,4 +299,4 @@ def detect_formulas(
         )
 
     candidates.sort(key=lambda item: (item.start, item.end))
-    return [replace(item, candidate_id=f"{part}:{paragraph_index}:{i}") for i, item in enumerate(candidates)]
+    return candidates

@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from zipfile import ZipFile
 
+from ..core.project_output import check_project, publish_project
 from ..core.security import validate_ooxml_archive
-from ..pandoc_backend import PandocBackend
+from ..pandoc_backend import PandocBackend, _run_bounded
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,16 +22,7 @@ class ProjectConversionResult:
 
 
 def _run_pandoc(command: list[str], *, cwd: Path | None = None) -> None:
-    process = subprocess.run(
-        command,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=300,
-        check=False,
-    )
+    process = _run_bounded(command, cwd=cwd, timeout=300)
     if process.returncode != 0:
         detail = (process.stderr or process.stdout).strip()[-1600:]
         raise RuntimeError(f"Pandoc project conversion failed. {detail}")
@@ -52,15 +44,11 @@ def word_to_latex_project(
     filename = tex_name or f"{source.stem}.tex"
     if Path(filename).name != filename or not filename.lower().endswith(".tex"):
         raise ValueError("tex_name must be a plain .tex filename without directories.")
-    if target.exists() and not target.is_dir():
-        raise FileExistsError(f"Project output path is not a directory: {target}")
-    if target.exists() and any(target.iterdir()) and not overwrite:
-        raise FileExistsError(f"Project output directory is not empty: {target}")
+    check_project(source, target, overwrite)
     target.parent.mkdir(parents=True, exist_ok=True)
     backend = PandocBackend(pandoc_path)
 
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}-", dir=target.parent))
-    backup: Path | None = None
     published = False
     try:
         media = staging / "media"
@@ -88,14 +76,8 @@ def word_to_latex_project(
         for prefix in staging_prefixes:
             tex_source = tex_source.replace(prefix, "")
         tex.write_text(tex_source, encoding="utf-8")
-        if target.exists():
-            backup = Path(tempfile.mkdtemp(prefix=f".{target.name}-backup-", dir=target.parent))
-            backup.rmdir()
-            os.replace(target, backup)
-        os.replace(staging, target)
+        publish_project(source, staging, target, overwrite)
         published = True
-        if backup is not None:
-            shutil.rmtree(backup)
         media_target = target / "media"
         files = (
             tuple(
@@ -111,10 +93,6 @@ def word_to_latex_project(
         return ProjectConversionResult(
             str(source), str(target / filename), "word-to-latex", str(media_target), files
         )
-    except Exception:
-        if backup is not None and backup.exists() and not target.exists():
-            os.replace(backup, target)
-        raise
     finally:
         if not published and staging.exists():
             shutil.rmtree(staging)
@@ -141,6 +119,8 @@ def latex_project_to_word(
         reference = Path(reference_docx).expanduser().resolve()
         if reference.suffix.lower() != ".docx" or not reference.is_file():
             raise ValueError("reference_docx must point to an existing DOCX file.")
+        if reference == target:
+            raise ValueError("Reference DOCX must differ from the output.")
         validate_ooxml_archive(reference)
     target.parent.mkdir(parents=True, exist_ok=True)
     backend = PandocBackend(pandoc_path)
@@ -163,11 +143,12 @@ def latex_project_to_word(
             raise RuntimeError("Pandoc completed without creating the Word document.")
         validate_ooxml_archive(temporary)
         os.replace(temporary, target)
-    media_files = tuple(
-        sorted(
-            path.relative_to(source.parent).as_posix()
-            for path in source.parent.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".svg", ".pdf"}
+    with ZipFile(target) as package:
+        media_files = tuple(
+            sorted(
+                name
+                for name in package.namelist()
+                if name.startswith("word/media/") and not name.endswith("/")
+            )
         )
-    )
     return ProjectConversionResult(str(source), str(target), "latex-to-word", "", media_files)

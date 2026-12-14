@@ -142,7 +142,7 @@ def _repair_unmatched_brackets(text: str, repairs: list[str]) -> str:
         if char == "\\":
             escaped = True
             continue
-        if char == "{" and text[max(0, index - 6) : index] == r"\text":
+        if char == "{" and text[max(0, index - 5) : index] == r"\text":
             in_text_command += 1
             continue
         if char == "}" and in_text_command:
@@ -153,7 +153,7 @@ def _repair_unmatched_brackets(text: str, repairs: list[str]) -> str:
         if char in opens:
             stack.append((char, index))
         elif char in pairs:
-            if stack and stack[-1][0] == pairs[char]:
+            if stack and (stack[-1][0] == pairs[char] or "," in text[stack[-1][1] + 1 : index]):
                 stack.pop()
             else:
                 remove.add(index)
@@ -225,7 +225,6 @@ def repair_formula(source: str, *, plain_math: bool = False) -> tuple[str, list[
     text, repairs = _strip_math_delimiters(unicodedata.normalize("NFC", source))
     text = text.replace("＼", "\\").replace("﹨", "\\")
     text = text.replace("\u00a0", " ").replace("\u200e", "").replace("\u200f", "")
-    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     text = _fix_empty_environments(text, repairs)
     text = _close_expectations_before_equals(text, repairs)
     if plain_math or re.search(r"[√∑∫≤≥≠≈∞→←↔α-ωΑ-Ω⁰-⁹₀-₉]", text):

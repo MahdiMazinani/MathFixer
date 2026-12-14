@@ -31,6 +31,9 @@ Write-Host "Bundling $pandocVersion from $pandocPath"
     --add-binary "$pandocPath;." `
     --add-data "src/mathfixer/resources/mathfixer-logo.svg;mathfixer/resources" `
     --add-data "THIRD_PARTY_NOTICES.md;." `
+    --collect-all ziamath `
+    --collect-all ziafont `
+    --collect-all latex2mathml `
     --collect-all PySide6 `
     scripts/mathfixer_gui.py
 

@@ -8,7 +8,15 @@ from pathlib import Path
 def _bundled_self_test(input_path: Path, output_path: Path) -> int:
     """CI entry point that proves the frozen EXE can run its embedded Pandoc."""
     try:
+        from PySide6.QtWidgets import QApplication
+
         from mathfixer.docx_engine import convert_document
+        from mathfixer.preview import render_formula
+
+        app = QApplication.instance() or QApplication([])
+        if render_formula(r"\frac{1}{2}").isNull():
+            raise RuntimeError("Bundled formula preview could not render.")
+        app.processEvents()
 
         report = convert_document(
             input_path,
@@ -33,6 +41,7 @@ def main() -> int:
     from mathfixer.gui import run
 
     return run()
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
