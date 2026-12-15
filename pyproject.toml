@@ -53,7 +53,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-mathfixer = ["resources/*.svg"]
+mathfixer = ["resources/*.svg", "resources/*.ttf", "resources/*.txt"]
 
 [tool.ruff]
 line-length = 100

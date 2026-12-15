@@ -83,3 +83,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Vazirmatn
+
+The desktop UI includes the unmodified Vazirmatn variable font from
+https://github.com/google/fonts/tree/main/ofl/vazirmatn.
+Copyright 2015 The Vazirmatn Project Authors.
+The SIL Open Font License 1.1 is included beside the font in mathfixer/resources/OFL.txt.

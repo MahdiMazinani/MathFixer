@@ -8,9 +8,11 @@
 
 [راهنمای کامل فارسی](README_FA.md) · [Latest Windows release](https://github.com/MahdiMazinani/MathFixer/releases/latest) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md)
 
-![MathFixer desktop application](assets/review-24.png)
+![MathFixer desktop application](assets/home-en-25.png)
 
 ## Start with version 2.5
+
+Choose files for documents, Paste a formula for text, or Formula from image for a screenshot. In Quick formula, More formats includes LaTeX, UnicodeMath and native Word copy. During review, use Row actions for matching formulas.
 
 Use Quick formula (Ctrl+Shift+M) to paste text, MathML, a MathType text export or a screenshot of a single typeset formula. Drop an image file or use Win+Shift+S and paste with Ctrl+V in the first box. Recognition runs locally. Check every symbol against the image and edit the proposed LaTeX. The last 15 copied or inserted formulas stay in memory until you clear history or exit.
 
@@ -18,15 +20,15 @@ For an editable equation, open the target document in desktop Word for Windows. 
 
 Use Equation style to choose an installed math font, point size and color for new equations. Word controls final font support and spacing. In review, edit one row, apply the edit to similar rows, confirm the count and check before saving. Only visible rows with the same normalized math and risk level are eligible. Failed, ambiguous and independently edited rows are skipped.
 
-Under Advanced tools, compare a selected Word file with its result, or choose two Word or PDF files. The local gallery contains full-page images. Keep it private. Word rendering requires Word or LibreOffice, and DOCM requires Word. Daily GitHub checks are opt-in. The app sends no document data during the version check and installs nothing automatically.
+Use More to compare the selected Word file with its result, or Compare files to choose two Word or PDF files. The local gallery contains full-page images. Keep it private. Word rendering requires Word or LibreOffice, and DOCM requires Word. Daily GitHub checks are opt-in. The app sends no document data during the version check and installs nothing automatically.
 
 Extract the full Windows ZIP. Keep the _internal directory beside MathFixer.exe. The optional embedded Python package uses runtime instead. Search the review list by formula, context, position or format. Use Keep original to exclude an item, then regenerate from the original file. Approve identical visible rows selects only matching proposals with the same risk. High-risk rows require individual review. For a Python installation, install the GUI extra and Pandoc as described below.
 
 1. Add examples/academic-fa.docx and choose **Scan only**. Scanning writes no output.
 2. Double-click a row to inspect the location, context, reason and locally typeset preview. Edit the expression in the lower editor. Fonts and spacing can differ in Office Math.
 3. Check the desired Word or TEX changes, save, then **Apply selected changes**. Selection is per document. Unreviewed documents in the queue use automatic items only. The academic example has seven automatic items and two that require approval.
-4. **Scan & repair files** is the direct route. Inferred equations and ambiguous repairs stay unchanged without approval. **Cancel processing** stops queued work and interrupts local converters. Already published files remain. A pending provider request may take until its timeout to return.
-5. Under **Advanced tools** choose project mode, JSON template rules, PDF comparison, Word export or opt-in AI diagnostics. Project copying is off at startup. Add only the main file and choose a separate empty destination outside the source project.
+4. **Scan and repair** is the direct route. Inferred equations and ambiguous repairs stay unchanged without approval. **Cancel processing** stops queued work and interrupts local converters. Already published files remain. A pending provider request may take until its timeout to return.
+5. Under **Settings** choose project mode, JSON template rules, Word export or opt-in AI diagnostics. Project copying is off at startup. Add only the main file and choose a separate empty destination outside the source project.
 6. In single-file mode, included chapters receive diagnostics but are left unchanged. Try project mode on examples/paper/main.tex. PDF generation for this example requires XeLaTeX.
 
 **Validation scope.** Review scientific meaning and final typography. The engine checks package preservation and surrounding text. The TEX scanner recognizes common math environments and leaves unsupported constructs for manual review.
@@ -43,8 +45,8 @@ MathFixer is not a generic text rewriter. Its primary job is **formula and scien
 
 | Your input | Use this workflow | Main output |
 |---|---|---|
-| Word `.docx` / `.docm` containing LaTeX or UnicodeMath | One-click **Scan & repair files** | Layout-preserved Word file with native Office Math |
-| Single `.tex` file | One-click **Scan & repair files** | Repaired copy plus HTML/JSON report |
+| Word `.docx` / `.docm` containing LaTeX or UnicodeMath | One-click **Scan and repair** | Layout-preserved Word file with native Office Math |
+| Single `.tex` file | One-click **Scan and repair** | Repaired copy plus HTML/JSON report |
 | Multi-file LaTeX thesis | Complete LaTeX project mode | Copied project with included sources repaired and cross-file diagnostics |
 | Word project that must become LaTeX | Project conversion | Standalone TEX plus extracted `media/` directory |
 | LaTeX project that must become Word | Project conversion | DOCX using project media and optional reference DOCX |

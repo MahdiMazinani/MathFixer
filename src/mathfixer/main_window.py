@@ -4,28 +4,27 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QFont, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
-    QPushButton,
     QScrollArea,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +47,7 @@ from .pandoc_backend import PandocBackend, PandocNotFoundError
 from .preview import PreviewDialog
 from .queue_manager import QueueItem, queue_totals
 from .settings import SettingsMixin
+from .ui_parts import RESOURCES, Waves, button, glyph, install_fonts, label, symbol, tile
 from .workers import TaskWorker
 
 
@@ -60,20 +60,42 @@ class DropZone(QFrame):
         self.setProperty("drag", False)
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 24)
-        icon = QLabel("∑")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet("font-size: 32pt; color: #14b8a6; font-family: Cambria Math;")
-        title = QLabel(translate("drop_title"))
-        title.setObjectName("section")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint = QLabel(translate("drop_hint"))
-        hint.setObjectName("subtitle")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setWordWrap(True)
-        layout.addWidget(icon)
-        layout.addWidget(title)
-        layout.addWidget(hint)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(7)
+        layout.addStretch()
+        self.art = label("")
+        self.art.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.art)
+        for key, role in (("drop_now", "hero"), ("formats", "subtitle")):
+            title = label(translate(key), role)
+            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(title)
+        layout.addSpacing(9)
+        actions = QHBoxLayout()
+        actions.setSpacing(12)
+        self.pick = button(
+            translate("select_files"), lambda: self.window().choose_files(), "primary", "add"
+        )
+        self.folder = button(
+            translate("add_folder"), lambda: self.window().choose_folder(), "", "folder"
+        )
+        actions.addStretch()
+        for b in (self.pick, self.folder):
+            b.setMinimumSize(142, 42)
+            actions.addWidget(b)
+        actions.addStretch()
+        layout.addLayout(actions)
+        layout.addStretch()
+        self.small = None
+        self.compact(False)
+
+    def compact(self, small):
+        if self.small == small:
+            return
+        self.small = small
+        size = QSize(170, 90) if small else QSize(250, 133)
+        self.art.setPixmap(QIcon(str(RESOURCES / "document.svg")).pixmap(size))
+        self.layout().setSpacing(3 if small else 7)
 
     def _toggle(self, active: bool) -> None:
         self.setProperty("drag", active)
@@ -111,7 +133,7 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.language = str(self.settings.value("language", "fa"))
         if self.language not in {"fa", "en"}:
             self.language = "en"
-        self.theme_name = str(self.settings.value("theme", "dark"))
+        self.theme_name = str(self.settings.value("theme", "light"))
         if self.theme_name not in {"dark", "light"}:
             self.theme_name = "dark"
         self.items: list[QueueItem] = []
@@ -124,11 +146,26 @@ class MainWindow(SettingsMixin, QMainWindow):
         self._started_at = time.monotonic()
         self._convert_after_scan = False
         self._active_item_index: int | None = None
-        self.resize(1280, 840)
-        self.setMinimumSize(900, 650)
+        self.setMinimumSize(800, 560)
+        self.resize(
+            QSize(1160, 760).boundedTo(self.screen().availableGeometry().size() - QSize(24, 56))
+        )
+        self.setAcceptDrops(True)
+        install_fonts()
         self._apply_theme()
+        self.probe_timer = QTimer(self)
+        self.probe_timer.setSingleShot(True)
+        self.probe_timer.timeout.connect(self._check_backend)
         self._build_ui()
-        QTimer.singleShot(5000, self.check_daily)
+        from PySide6.QtGui import QShortcut
+
+        QShortcut("Ctrl+O", self, activated=lambda: None if self._busy else self.choose_files())
+        QShortcut("Ctrl+,", self, activated=lambda: None if self._busy else self.show_preferences())
+        QShortcut("F1", self, activated=self.show_help)
+        self.initial_update = QTimer(self)
+        self.initial_update.setSingleShot(True)
+        self.initial_update.timeout.connect(self.check_daily)
+        self.initial_update.start(5000)
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self.check_daily)
         self.update_timer.start(3600_000)
@@ -138,180 +175,413 @@ class MainWindow(SettingsMixin, QMainWindow):
 
     def _build_ui(self) -> None:
         self.setWindowTitle(f"MathFixer {__version__}")
+        rtl = self.language == "fa"
         self.setLayoutDirection(
-            Qt.LayoutDirection.RightToLeft
-            if self.language == "fa"
-            else Qt.LayoutDirection.LeftToRight
+            Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
         )
         central = QWidget()
-        root = QVBoxLayout(central)
-        root.setContentsMargins(24, 20, 24, 20)
-        root.setSpacing(16)
-
+        central.setObjectName("canvas")
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self._build_rail(root, rtl)
+        main = QVBoxLayout()
+        self.body = main
+        main.setSpacing(16)
+        root.addLayout(main, 1)
         header = QHBoxLayout()
-        heading = QVBoxLayout()
-        title = QLabel("MathFixer")
-        title.setObjectName("title")
-        title.setAlignment(Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignVCenter)
-        subtitle = QLabel(self.t("app_subtitle"))
-        subtitle.setObjectName("subtitle")
-        subtitle.setWordWrap(True)
-        heading.addWidget(title)
-        heading.addWidget(subtitle)
-        header.addLayout(heading, 1)
-
-        self.quick_button = QPushButton(self.t("quick_math"))
-        self.quick_button.setObjectName("primary")
-        self.quick_button.setShortcut("Ctrl+Shift+M")
-        self.quick_button.setToolTip("Ctrl+Shift+M")
-        self.quick_button.clicked.connect(self.quick_formula)
-        header.addWidget(self.quick_button)
-        help_button = QPushButton(self.t("help"))
-        help_button.clicked.connect(self.show_help)
-        header.addWidget(help_button)
+        header.setSpacing(10)
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        self.heading = label("", "title")
+        self.subheading = label("", "hint")
+        self.subheading.setWordWrap(True)
+        titles.addWidget(self.heading)
+        titles.addWidget(self.subheading)
+        header.addLayout(titles, 1)
         self.language_combo = QComboBox()
+        self.language_combo.setFixedWidth(112)
+        self.language_combo.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.language_combo.setAccessibleName(self.t("language"))
         self.language_combo.addItem("فارسی", "fa")
         self.language_combo.addItem("English", "en")
-        self.language_combo.setCurrentIndex(0 if self.language == "fa" else 1)
+        self.language_combo.setCurrentIndex(0 if rtl else 1)
         self.language_combo.currentIndexChanged.connect(self._language_changed)
         header.addWidget(self.language_combo)
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItem(self.t("theme_dark"), "dark")
-        self.theme_combo.addItem(self.t("theme_light"), "light")
-        self.theme_combo.setCurrentIndex(0 if self.theme_name == "dark" else 1)
-        self.theme_combo.currentIndexChanged.connect(self._theme_changed)
-        header.addWidget(self.theme_combo)
-        self.backend_badge = QLabel(self.t("pandoc_checking"))
-        self.backend_badge.setObjectName("badge")
-        header.addWidget(self.backend_badge)
-        root.addLayout(header)
+        self.theme_button = button("", self._theme_changed)
+        self.theme_button.setFixedSize(38, 38)
+        self.theme_button.setIconSize(QSize(19, 19))
+        self._theme_icon()
+        header.addWidget(self.theme_button)
+        main.addLayout(header)
 
-        metrics = QHBoxLayout()
-        self.metric_values: dict[str, QLabel] = {}
-        for key, label_key in (
-            ("found", "metric_found"),
-            ("fixed", "metric_fixed"),
-            ("warnings", "metric_warnings"),
-            ("outputs", "metric_outputs"),
-        ):
-            card = QFrame()
-            card.setObjectName("metric")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(14, 10, 14, 10)
-            value = QLabel("0")
-            value.setObjectName("metricValue")
-            label = QLabel(self.t(label_key))
-            label.setObjectName("subtitle")
-            card_layout.addWidget(value)
-            card_layout.addWidget(label)
-            metrics.addWidget(card)
-            self.metric_values[key] = value
-        root.addLayout(metrics)
-
-        splitter = QSplitter()
-        splitter.setChildrenCollapsible(False)
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 12, 0)
-        left_layout.setSpacing(12)
         self.dropzone = DropZone(self.t)
         self.dropzone.files_dropped.connect(self.add_paths)
-        left_layout.addWidget(self.dropzone)
-
-        actions = QGridLayout()
-        self.actions = []
-        for pos, (label, handler) in enumerate(
-            (
-                ("add_files", self.choose_files),
-                ("add_folder", self.choose_folder),
-                ("review_selected", self.preview_selected),
-                ("change_report", self.open_selected_report),
-                ("open_output", self.open_selected_output),
-                ("remove_selected", self.remove_selected),
-            )
-        ):
-            button = QPushButton(self.t(label))
-            button.clicked.connect(handler)
-            actions.addWidget(button, pos // 3, pos % 3)
-            self.actions.append(button)
-        left_layout.addLayout(actions)
-
-        self.queue = QTableWidget(0, 5)
-        self.queue.setHorizontalHeaderLabels(
-            [
-                self.t("document"),
-                self.t("formulas"),
-                self.t("repairs"),
-                self.t("status"),
-                self.t("output"),
-            ]
+        self.home = QWidget()
+        start = QVBoxLayout(self.home)
+        start.setContentsMargins(0, 0, 0, 0)
+        start.setSpacing(14)
+        start.addWidget(self.dropzone, 1)
+        start.addWidget(label(self.t("shortcuts"), "section"))
+        shortcuts = QHBoxLayout()
+        shortcuts.setSpacing(16)
+        self.text_tile = tile(
+            self.t("text_tile"), self.t("text_note"), "formula", self.quick_formula, rtl
         )
+        self.image_tile = tile(
+            self.t("image_tile"), self.t("image_note"), "image", self.open_photo, rtl
+        )
+        shortcuts.addWidget(self.text_tile, 1)
+        shortcuts.addWidget(self.image_tile, 1)
+        start.addLayout(shortcuts)
+        main.addWidget(self.home, 1)
+        self._build_queue(main)
+        self._build_preferences()
+        self._build_footer(main)
+        self.setCentralWidget(central)
+        self._size_content()
+        self.dropzone.pick.setFocus()
+        self.probe_timer.start(100)
+        self.refresh_queue()
+
+    def _build_rail(self, root, rtl):
+        self.rail = QFrame()
+        self.rail.setObjectName("rail")
+        root.addWidget(self.rail)
+        nav = QVBoxLayout(self.rail)
+        nav.setSpacing(7)
+        nav.setContentsMargins(15, 26, 15, 20)
+        brand = QHBoxLayout()
+        brand.setDirection(
+            QHBoxLayout.Direction.RightToLeft if rtl else QHBoxLayout.Direction.LeftToRight
+        )
+        logo = label("")
+        logo.setPixmap(QIcon(str(RESOURCES / "mathfixer-logo.svg")).pixmap(45, 45))
+        brand.addStretch()
+        brand.addWidget(logo)
+        brand.addWidget(label("MathFixer", "brand"))
+        brand.addStretch()
+        nav.addLayout(brand)
+        nav.addSpacing(32)
+
+        def entry(key, icon, callback, active=False):
+            b = tile(self.t(key), "", icon, callback, rtl, nav=True, active=active)
+            nav.addWidget(b)
+            return b
+
+        self.files_button = entry("nav_files", "file", self.focus_files, True)
+        self.quick_button = entry("nav_quick", "formula", self.quick_formula)
+        self.quick_button.setShortcut("Ctrl+Shift+M")
+        self.quick_button.setToolTip(self.t("quick_math") + "  ·  Ctrl+Shift+M")
+        self.quick_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.compare_button = entry("nav_compare", "compare", self.compare_pdf_files)
+        nav.addStretch(1)
+        nav.addWidget(Waves())
+        nav.addStretch(1)
+        self.pref_button = entry("preferences", "settings", self.show_preferences)
+        entry("help", "help", self.show_help)
+        nav.addSpacing(9)
+        line = QFrame()
+        line.setObjectName("navLine")
+        line.setFixedHeight(1)
+        nav.addWidget(line)
+        nav.addSpacing(6)
+        ver = label("MathFixer   /   " + __version__, "version")
+        ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        nav.addWidget(ver)
+
+    def _build_footer(self, main):
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.setValue(0)
+        main.addWidget(self.progress)
+        line = QFrame()
+        line.setObjectName("line")
+        line.setFixedHeight(1)
+        main.addWidget(line)
+        footer = QHBoxLayout()
+        footer.setSpacing(7)
+        self.privacy_icon = glyph("shield", "#159D8D", 17)
+        footer.addWidget(self.privacy_icon)
+        self.status_label = label(self.t("privacy"), "subtitle")
+        self.status_label.setWordWrap(True)
+        footer.addWidget(self.status_label, 1)
+        self.cancel_button = button(self.t("cancel_task"), self.cancel_task, "danger")
+        footer.addWidget(self.cancel_button)
+        self.backend_badge = label(self.t("pandoc_checking"), "subtitle")
+        footer.addWidget(self.backend_badge)
+        main.addLayout(footer)
+
+    def _build_queue(self, main):
+        self.work = QWidget()
+        stack = QVBoxLayout(self.work)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(12)
+        top = QHBoxLayout()
+        self.file_count = label("", "section")
+        top.addWidget(self.file_count)
+        top.addStretch()
+        self.add_button = button(self.t("select_files"), self.choose_files, "", "add")
+        self.folder_button = button(self.t("add_folder"), self.choose_folder, "", "folder")
+        top.addWidget(self.add_button)
+        top.addWidget(self.folder_button)
+        stack.addLayout(top)
+        self.metrics = QFrame()
+        self.metrics.setObjectName("metric")
+        stats = QHBoxLayout(self.metrics)
+        stats.setContentsMargins(12, 7, 12, 7)
+        self.metric_values = {}
+        for key in ("found", "fixed", "warnings", "outputs"):
+            row = QHBoxLayout()
+            row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            value = label("0", "metricValue")
+            row.addWidget(value)
+            row.addWidget(label(self.t("metric_" + key), "subtitle"))
+            self.metric_values[key] = value
+            stats.addLayout(row, 1)
+        stack.addWidget(self.metrics)
+        self.queue = QTableWidget(0, 5)
+        self.queue.setAccessibleName(self.t("queue_title"))
+        self.queue.setHorizontalHeaderLabels(
+            [self.t(k) for k in ("document", "count_selected", "repairs", "status", "output")]
+        )
+        self.queue.setShowGrid(False)
         self.queue.setAlternatingRowColors(True)
         self.queue.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.queue.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.queue.verticalHeader().setVisible(False)
-        self.queue.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.queue.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.queue.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.queue.setWordWrap(False)
+        self.queue.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.queue.verticalHeader().hide()
+        self.queue.verticalHeader().setDefaultSectionSize(49)
+        h = self.queue.horizontalHeader()
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2):
+            h.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.queue.doubleClicked.connect(lambda _: self.preview_selected())
-        left_layout.addWidget(self.queue, 1)
+        self.queue.itemSelectionChanged.connect(self._selection_actions)
+        stack.addWidget(self.queue, 1)
+        tools = QHBoxLayout()
+        self.remove_button = button(
+            self.t("remove_selected"), self.remove_selected, "text", "trash"
+        )
+        self.review_button = button(self.t("check_row"), self.preview_selected)
+        self.open_file_button = button(self.t("open_result"), self.open_file, "primary")
+        self.more_button = button(self.t("file_more"), None, "menu")
+        more = QMenu(self.more_button)
+        self.open_folder_action = more.addAction(self.t("open_output"), self.open_selected_output)
+        self.report_action = more.addAction(self.t("change_report"), self.open_selected_report)
+        self.compare_action = more.addAction(self.t("compare_pair"), self.compare_pair)
+        self.more_button.setMenu(more)
+        tools.addWidget(self.review_button)
+        tools.addWidget(self.open_file_button)
+        tools.addWidget(self.more_button)
+        tools.addStretch()
+        tools.addWidget(self.remove_button)
+        stack.addLayout(tools)
+        line = QFrame()
+        line.setObjectName("line")
+        line.setFixedHeight(1)
+        stack.addWidget(line)
+        actions = QHBoxLayout()
+        self.options_button = button(
+            self.t("conversion_profile"), self.show_preferences, "text", "settings"
+        )
+        actions.addWidget(self.options_button)
+        actions.addStretch()
+        self.scan_only_button = button(self.t("scan_only"), self.scan_all)
+        self.process_button = button("", self.process_all, "primary", "check")
+        actions.addWidget(self.scan_only_button)
+        actions.addWidget(self.process_button)
+        stack.addLayout(actions)
+        from PySide6.QtGui import QShortcut
 
-        side = QFrame()
-        side.setObjectName("card")
-        side.setMinimumWidth(330)
-        side_layout = QVBoxLayout(side)
-        side_layout.setContentsMargins(20, 20, 20, 20)
-        side_layout.setSpacing(11)
-        section = QLabel(self.t("conversion_profile"))
-        section.setObjectName("section")
-        side_layout.addWidget(section)
-        side_layout.addWidget(QLabel(self.t("detection_mode")))
+        QShortcut("Delete", self.queue, activated=self.remove_button.click).setContext(
+            Qt.ShortcutContext.WidgetShortcut
+        )
+        self.actions = [
+            self.options_button,
+            self.add_button,
+            self.folder_button,
+            self.pref_button,
+            self.compare_button,
+            self.files_button,
+        ]
+        main.addWidget(self.work, 1)
+
+    def _selection_actions(self):
+        rows = self.queue.selectionModel().selectedRows()
+        item = (
+            self.items[rows[0].row()]
+            if len(rows) == 1 and rows[0].row() < len(self.items)
+            else None
+        )
+        self.remove_button.setEnabled(bool(rows) and not self._busy)
+        can_review = bool(item and (item.candidates or item.findings or item.warnings))
+        self.review_button.setVisible(can_review)
+        self.review_button.setEnabled(not self._busy)
+        result = bool(item and item.output)
+        self.open_file_button.setVisible(result)
+        self.open_file_button.setEnabled(not self._busy)
+        self.report_action.setEnabled(bool(item and item.html_report))
+        self.open_folder_action.setEnabled(result)
+        self.compare_action.setEnabled(
+            bool(result and item.path.suffix.lower() in {".docx", ".docm"})
+        )
+        self.more_button.setVisible(result or self.report_action.isEnabled())
+        self.more_button.setEnabled(not self._busy)
+
+    def open_file(self):
+        rows = self.queue.selectionModel().selectedRows()
+        if len(rows) == 1:
+            path = self.items[rows[0].row()].output
+            if path and path.exists():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+            else:
+                QMessageBox.information(self, "MathFixer", self.t("missing_output"))
+
+    def focus_files(self):
+        if self.items:
+            self.queue.setFocus()
+        else:
+            self.choose_files()
+
+    def open_photo(self):
+        name, _ = QFileDialog.getOpenFileName(
+            self, self.t("photo"), "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
+        )
+        if name:
+            self.quick_formula(Path(name))
+
+    def _size_content(self):
+        compact = self.width() < 990 or self.height() < 685
+        self.rail.setFixedWidth(185 if compact else 216)
+        x, y = (20, 15) if compact else (38, 27)
+        self.body.setContentsMargins(x, y, x, y)
+        self.body.setSpacing(10 if compact else 18)
+        self.queue.setColumnHidden(4, compact)
+        self.queue.setColumnWidth(3, 158 if compact else 191)
+        self.dropzone.compact(compact)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "body"):
+            self._size_content()
+
+    def dragEnterEvent(self, event):
+        if not self._busy and event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        if not self._busy:
+            self.add_paths(
+                [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+            )
+            event.acceptProposedAction()
+
+    def _theme_icon(self):
+        dark = self.theme_name == "dark"
+        self.theme_button.setIcon(
+            QIcon(symbol("sun" if dark else "moon", "#93AEDD" if dark else "#4D6385"))
+        )
+        name = self.t("theme_light" if dark else "theme_dark")
+        self.theme_button.setToolTip(name)
+        self.theme_button.setAccessibleName(name)
+
+    def _theme_changed(self):
+        self.theme_name = "light" if self.theme_name == "dark" else "dark"
+        self.settings.setValue("theme", self.theme_name)
+        self._apply_theme()
+        self._theme_icon()
+
+    def _build_preferences(self):
+        self.preferences = QDialog(self)
+        self.preferences.setLayoutDirection(self.layoutDirection())
+        self.preferences.setWindowTitle(self.t("preferences"))
+        self.preferences.resize(575, 535)
+        layout = QVBoxLayout(self.preferences)
+        layout.setContentsMargins(22, 16, 22, 18)
+        layout.setSpacing(12)
+        layout.addWidget(label(self.t("preferences"), "title"))
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+
+        def page(key):
+            frame = QWidget()
+            frame.setObjectName("clear")
+            box = QVBoxLayout(frame)
+            box.setContentsMargins(18, 16, 18, 16)
+            box.setSpacing(10)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidget(frame)
+            self.tabs.addTab(scroll, self.t(key))
+            return box
+
+        def hint(text):
+            w = label(text, "subtitle")
+            w.setWordWrap(True)
+            return w
+
+        def option(key, setting=None, default=False):
+            widget = QCheckBox(self.t(key))
+            if setting:
+                widget.setChecked(self.settings.value(setting, default, type=bool))
+            return widget
+
+        out = page("output_opts")
+        out.addWidget(label(self.t("output_folder"), "section"))
+        folder = QHBoxLayout()
+        self.output_dir = QLineEdit(str(self.settings.value("output_dir", "")))
+        self.output_dir.setClearButtonEnabled(True)
+        self.output_dir.setPlaceholderText(self.t("same_folder"))
+        folder.addWidget(self.output_dir, 1)
+        folder.addWidget(button(self.t("choose_folder"), self.choose_output_folder))
+        out.addLayout(folder)
+        out.addWidget(label(self.t("output_suffix")))
+        self.suffix = QLineEdit(str(self.settings.value("suffix", "_mathfixed")))
+        self.suffix.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.suffix.setPlaceholderText("_mathfixed")
+        out.addWidget(self.suffix)
+        self.reports = option("save_reports", "reports", True)
+        self.pdf_checkbox = option("export_pdf", "pdf")
+        self.export_latex_checkbox = option("export_latex", "export_latex")
+        for w in (self.reports, self.pdf_checkbox, self.export_latex_checkbox):
+            out.addWidget(w)
+        out.addWidget(button(self.t("equation_style"), self.choose_style))
+        out.addStretch()
+        general = page("conversion_profile")
+        general.addWidget(label(self.t("detection_mode"), "section"))
         self.mode = QComboBox()
-        self.mode.addItem(self.t("mode_balanced"), DetectionMode.BALANCED.value)
-        self.mode.addItem(self.t("mode_safe"), DetectionMode.SAFE.value)
-        self.mode.addItem(self.t("mode_aggressive"), DetectionMode.AGGRESSIVE.value)
+        for key, value in (
+            ("mode_balanced", DetectionMode.BALANCED),
+            ("mode_safe", DetectionMode.SAFE),
+            ("mode_aggressive", DetectionMode.AGGRESSIVE),
+        ):
+            self.mode.addItem(self.t(key), value.value)
         saved_mode = str(self.settings.value("mode", DetectionMode.BALANCED.value))
         self.mode.setCurrentIndex(max(0, self.mode.findData(saved_mode)))
-        side_layout.addWidget(self.mode)
-        mode_note = QLabel(self.t("mode_note"))
-        mode_note.setWordWrap(True)
-        mode_note.setObjectName("subtitle")
-        side_layout.addWidget(mode_note)
+        general.addWidget(self.mode)
+        info = hint("")
 
-        side_layout.addWidget(QLabel(self.t("output_suffix")))
-        self.suffix = QLineEdit(str(self.settings.value("suffix", "_mathfixed")))
-        self.suffix.setPlaceholderText("_mathfixed")
-        side_layout.addWidget(self.suffix)
-        self.reports = QCheckBox(self.t("save_reports"))
-        self.reports.setChecked(self.settings.value("reports", True, type=bool))
-        self.atomic = QCheckBox(self.t("atomic_mode"))
-        self.atomic.setChecked(self.settings.value("atomic", True, type=bool))
-        self.pdf_checkbox = QCheckBox(self.t("export_pdf"))
-        self.pdf_checkbox.setChecked(self.settings.value("pdf", False, type=bool))
-        self.export_latex_checkbox = QCheckBox(self.t("export_latex"))
-        self.export_latex_checkbox.setChecked(self.settings.value("export_latex", False, type=bool))
-        self.ai_provider = QComboBox()
-        self.ai_provider.addItem(self.t("ai_off"), "off")
-        self.ai_provider.addItem("OpenAI", "openai")
-        self.ai_provider.addItem("OpenAI-compatible", "openai-compatible")
-        self.ai_provider.addItem("Ollama (local)", "ollama")
-        self.latex_project_checkbox = QCheckBox(self.t("latex_project_mode"))
-        self.latex_project_checkbox.setChecked(False)
-        self.overwrite_checkbox = QCheckBox(self.t("replace_outputs"))
-        self.overwrite_checkbox.setChecked(False)
-        side_layout.addWidget(self.reports)
-        side_layout.addWidget(self.atomic)
-        side_layout.addWidget(self.pdf_checkbox)
-        advanced_button = QPushButton(self.t("advanced"))
-        advanced_button.setCheckable(True)
-        side_layout.addWidget(advanced_button)
-        self.advanced = QWidget()
-        advanced = QVBoxLayout(self.advanced)
-        advanced.setContentsMargins(0, 0, 0, 0)
-        advanced.addWidget(self.export_latex_checkbox)
-        advanced.addWidget(self.latex_project_checkbox)
+        def describe(index):
+            info.setText(self.t(("mode_note", "safe_note", "wide_note")[index]))
+
+        self.mode.currentIndexChanged.connect(describe)
+        describe(self.mode.currentIndex())
+        general.addWidget(info)
+        self.atomic = option("atomic_mode", "atomic", True)
+        general.addWidget(self.atomic)
+        self.overwrite_checkbox = option("replace_outputs")
+        general.addWidget(self.overwrite_checkbox)
+        general.addStretch()
+
+        tex = page("tex_opts")
+        self.latex_project_checkbox = option("latex_project_mode")
+        tex.addWidget(self.latex_project_checkbox)
+        tex.addWidget(label(self.t("thesis_profile"), "section"))
         self.thesis_profile = QComboBox()
         self.thesis_profile.addItem(self.t("thesis_none"), "generic")
         self.thesis_profile.addItem(self.t("custom_adapter"), "custom")
@@ -319,77 +589,42 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.adapter.setPlaceholderText("template.json")
         self.adapter.hide()
         self.thesis_profile.currentIndexChanged.connect(self.choose_adapter)
-        advanced.addWidget(self.thesis_profile)
-        advanced.addWidget(self.adapter)
-        advanced.addWidget(QLabel(self.t("ai_analysis")))
-        advanced.addWidget(self.ai_provider)
-        ai_note = QLabel(self.t("ai_note"))
-        ai_note.setWordWrap(True)
-        ai_note.setObjectName("subtitle")
-        advanced.addWidget(ai_note)
-        advanced.addWidget(self.overwrite_checkbox)
-        compare = QPushButton(self.t("compare_pdfs"))
-        compare.clicked.connect(self.compare_pdf_files)
-        advanced.addWidget(compare)
-        pair = QPushButton(self.t("compare_pair"))
-        pair.clicked.connect(self.compare_pair)
-        advanced.addWidget(pair)
-        self.auto_update = QCheckBox(self.t("auto_update"))
-        self.auto_update.setChecked(self.settings.value("auto_update", False, type=bool))
+        tex.addWidget(self.thesis_profile)
+        tex.addWidget(self.adapter)
+        tex.addWidget(label(self.t("ai_analysis"), "section"))
+        self.ai_provider = QComboBox()
+        for title, code in [
+            (self.t("ai_off"), "off"),
+            ("OpenAI", "openai"),
+            ("OpenAI-compatible", "openai-compatible"),
+            ("Ollama (local)", "ollama"),
+        ]:
+            self.ai_provider.addItem(title, code)
+        tex.addWidget(self.ai_provider)
+        tex.addWidget(hint(self.t("ai_note")))
+        tex.addStretch()
+
+        app = page("app_opts")
+        app.addWidget(label("MathFixer  " + __version__, "section"))
+        self.engine_detail = hint(getattr(self, "backend_version", "") or self.t("pandoc_checking"))
+        app.addWidget(self.engine_detail)
+        self.auto_update = option("auto_update", "auto_update")
         self.auto_update.toggled.connect(self.toggle_updates)
-        advanced.addWidget(self.auto_update)
-        self.check_button = QPushButton(self.t("check_update"))
-        self.check_button.clicked.connect(lambda: self.check_updates(True))
-        advanced.addWidget(self.check_button)
-        appearance = QPushButton(self.t("equation_style"))
-        appearance.clicked.connect(self.choose_style)
-        advanced.addWidget(appearance)
-        side_layout.addWidget(self.advanced)
-        self.advanced.hide()
-        advanced_button.toggled.connect(self.advanced.setVisible)
-        side_layout.addWidget(QLabel(self.t("output_folder")))
-        self.output_dir = QLineEdit(str(self.settings.value("output_dir", "")))
-        self.output_dir.setPlaceholderText(self.t("same_folder"))
-        browse_output = QPushButton(self.t("choose_folder"))
-        browse_output.clicked.connect(self.choose_output_folder)
-        side_layout.addWidget(self.output_dir)
-        side_layout.addWidget(browse_output)
-        side_layout.addStretch()
-        self.process_button = QPushButton(self.t("scan_and_repair"))
-        self.process_button.setObjectName("primary")
-        self.process_button.clicked.connect(self.process_all)
-        task_buttons = QHBoxLayout()
-        self.scan_only_button = QPushButton(self.t("scan_only"))
-        self.scan_only_button.clicked.connect(self.scan_all)
-        self.cancel_button = QPushButton(self.t("cancel_task"))
-        self.cancel_button.clicked.connect(self.cancel_task)
-        task_buttons.addWidget(self.scan_only_button)
-        task_buttons.addWidget(self.process_button)
-        task_buttons.addWidget(self.cancel_button)
-        left_layout.addLayout(task_buttons)
-        self.options_panel = side
+        app.addWidget(self.auto_update)
+        self.check_button = button(self.t("check_update"), lambda: self.check_updates(True))
+        self.check_button.setEnabled(self.updater is None)
+        app.addWidget(self.check_button)
+        app.addStretch()
+        layout.addWidget(button(self.t("done"), self.preferences.accept, "primary"))
+        self.preferences.finished.connect(self._settings_done)
 
-        splitter.addWidget(left)
-        side_scroll = QScrollArea()
-        side_scroll.setWidgetResizable(True)
-        side_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        side_scroll.setMinimumWidth(370)
-        side_scroll.setWidget(side)
-        splitter.addWidget(side_scroll)
-        splitter.setStretchFactor(0, 1)
-        root.addWidget(splitter, 1)
+    def show_preferences(self):
+        self.tabs.setCurrentIndex(0)
+        self.preferences.open()
 
-        footer = QHBoxLayout()
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        self.status_label = QLabel(self.t("ready"))
-        self.status_label.setObjectName("subtitle")
-        footer.addWidget(self.progress, 1)
-        footer.addWidget(self.status_label, 2)
-        root.addLayout(footer)
-        self.setCentralWidget(central)
-        QTimer.singleShot(100, self._check_backend)
+    def _settings_done(self):
+        self.status_label.setText(self.t("privacy"))
+        self._capture_settings()
         self.refresh_queue()
 
     def _language_changed(self, _index: int = -1) -> None:
@@ -397,17 +632,29 @@ class MainWindow(SettingsMixin, QMainWindow):
         if new_language == self.language:
             return
         self._capture_settings()
+        old = (
+            self.ai_provider.currentData(),
+            self.latex_project_checkbox.isChecked(),
+            self.overwrite_checkbox.isChecked(),
+            self.adapter.text(),
+            self.queue.currentRow(),
+        )
+        self.preferences.deleteLater()
         self.language = new_language
         self.settings.setValue("language", new_language)
         self._build_ui()
-
-    def _theme_changed(self, _index: int = -1) -> None:
-        new_theme = str(self.theme_combo.currentData())
-        if new_theme == self.theme_name:
-            return
-        self.theme_name = new_theme
-        self.settings.setValue("theme", new_theme)
-        self._apply_theme()
+        self.ai_provider.setCurrentIndex(self.ai_provider.findData(old[0]))
+        self.latex_project_checkbox.setChecked(old[1])
+        self.overwrite_checkbox.setChecked(old[2])
+        if old[3]:
+            self.thesis_profile.blockSignals(True)
+            self.thesis_profile.setCurrentIndex(1)
+            self.thesis_profile.blockSignals(False)
+            self.adapter.setText(old[3])
+            self.adapter.show()
+        if old[4] >= 0:
+            self.queue.setCurrentCell(old[4], 0)
+        self.refresh_queue()
 
     def _check_backend(self) -> None:
         # Let the first paint complete before even probing the external binary.
@@ -430,13 +677,18 @@ class MainWindow(SettingsMixin, QMainWindow):
 
     def _backend_ready(self, version):
         self._probe = None
-        self.backend_badge.setText("● " + (version or self.t("pandoc_missing")))
-        self.backend_badge.setStyleSheet("color: #0f9f8f;" if version else "color: #dc2626;")
+        self.backend_version = version
+        self.engine_detail.setText(version or self.t("pandoc_missing"))
+        self.backend_badge.setToolTip(self.engine_detail.text())
+        self.backend_badge.setText("●  " + self.t("engine_ok" if version else "pandoc_missing"))
+        self.backend_badge.setObjectName("ready" if version else "error")
+        self.backend_badge.style().unpolish(self.backend_badge)
+        self.backend_badge.style().polish(self.backend_badge)
 
     def choose_style(self):
         from .style_picker import choose_style
 
-        choose_style(self)
+        choose_style(self, self.preferences)
 
     def quick_formula(self, photo=None):
         from .quick_formula import QuickFormulaDialog
@@ -448,7 +700,28 @@ class MainWindow(SettingsMixin, QMainWindow):
             dialog.read_image(photo)
 
     def show_help(self) -> None:
-        QMessageBox.information(self, self.t("quick_help_title"), self.t("quick_help_text"))
+        d = QDialog(self)
+        d.setWindowTitle(self.t("quick_help_title"))
+        d.setLayoutDirection(self.layoutDirection())
+        d.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        d.setMinimumWidth(440)
+        layout = QVBoxLayout(d)
+        layout.setContentsMargins(24, 18, 24, 20)
+        layout.setSpacing(12)
+        layout.addWidget(label(self.t("quick_help_title"), "title"))
+        for title, body in (
+            ("nav_files", "quick_help_text"),
+            ("nav_quick", "quick_sub"),
+            ("nav_compare", "compare_tip"),
+        ):
+            layout.addWidget(label(self.t(title), "section"))
+            note = label(self.t(body), "hint")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+        layout.addWidget(label(self.t("help_keys"), "subtitle"))
+        layout.addWidget(button(self.t("quick_close"), d.accept, "primary"))
+        d.resize(515, 475)
+        d.open()
 
     def choose_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
@@ -547,24 +820,18 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.compare_files(item.path, item.output)
 
     def compare_pdf_files(self) -> None:
-        self._active_item_index = None
-        before, _ = QFileDialog.getOpenFileName(
-            self, self.t("choose_pdf_before"), "", "Word / PDF (*.docx *.docm *.pdf)"
-        )
-        if not before:
-            return
-        after, _ = QFileDialog.getOpenFileName(
-            self, self.t("choose_pdf_after"), "", "Word / PDF (*.docx *.docm *.pdf)"
-        )
-        if not after:
-            return
-        self.compare_files(before, after)
+        self.compare_files("", "")
 
     def compare_files(self, before, after):
-        self._active_item_index = None
-        output = QFileDialog.getExistingDirectory(self, self.t("choose_compare_output"))
-        if not output:
+        from .compare_dialog import CompareDialog
+
+        dialog = CompareDialog(self, before, after)
+        accepted = dialog.exec()
+        before, after, output = dialog.paths
+        dialog.deleteLater()
+        if not accepted:
             return
+        self._active_item_index = None
         self._start(
             compare_pdf_task,
             self._pdf_compare_completed,
@@ -598,6 +865,7 @@ class MainWindow(SettingsMixin, QMainWindow):
             if Path(paths[0]).suffix.lower() in IMAGE_SUFFIXES:
                 self.quick_formula(Path(paths[0]))
                 return
+        self.status_label.setText(self.t("privacy"))
         existing = {item.path for item in self.items}
         for raw in paths:
             path = Path(raw).expanduser().resolve()
@@ -619,6 +887,7 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.refresh_queue()
 
     def remove_selected(self) -> None:
+        self.status_label.setText(self.t("privacy"))
         for row in sorted({index.row() for index in self.queue.selectedIndexes()}, reverse=True):
             self.items.pop(row)
         self.refresh_queue()
@@ -656,20 +925,83 @@ class MainWindow(SettingsMixin, QMainWindow):
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(value)
+                cell.setToolTip(value)
+                if column in (1, 2):
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if column == 0:
+                    cell.setIcon(QIcon(symbol("file", "#5686F5")))
                     cell.setToolTip(str(item.path))
                 if column == 3:
-                    cell.setToolTip(item.error or item.progress_detail)
+                    cell.setToolTip(
+                        item.error or "\n".join(item.warnings[:3]) or item.progress_detail or value
+                    )
+                    if item.status_key == "state_failed":
+                        cell.setText(self.t("state_failed"))
+                    if item.status_key in {
+                        "state_completed",
+                        "state_completed_warning",
+                        "state_failed",
+                    }:
+                        color = {
+                            "state_completed": "#10AA8C",
+                            "state_completed_warning": "#DE9726",
+                            "state_failed": "#E55866",
+                        }[item.status_key]
+                        cell.setIcon(
+                            QIcon(
+                                symbol(
+                                    "check" if item.status_key == "state_completed" else "help",
+                                    color,
+                                    17,
+                                )
+                            )
+                        )
                 self.queue.setItem(row, column, cell)
         enabled = bool(self.items) and not self._busy
         self.process_button.setEnabled(enabled)
         self.scan_only_button.setEnabled(enabled)
         self.cancel_button.setEnabled(self._busy and not self._cancelling)
-        self.options_panel.setEnabled(not self._busy)
+        populated = bool(self.items)
+        self.home.setVisible(not populated)
+        self.work.setVisible(populated)
+        self.metrics.setVisible(any(item.scanned or item.output for item in self.items))
+        self.file_count.setText(self.t("files_count", count=len(self.items)))
+        self.heading.setText(self.t("queue_title" if populated else "home_title"))
+        note = "home_note"
+        if populated:
+            note = "queue_note"
+            if any(item.output for item in self.items):
+                note = "queue_completed"
+            elif any(item.scanned for item in self.items):
+                note = "queue_scanned"
+        self.subheading.setText(self.t(note))
+        self.cancel_button.setVisible(self._busy)
+        self.progress.setVisible(self._busy)
+        self.privacy_icon.setVisible(not self._busy)
+        if not populated and not self._busy:
+            self.status_label.setText(self.t("privacy"))
+        if (
+            self.ai_provider.currentData() in {"openai", "openai-compatible"}
+            and not self._busy
+            and any(item.path.suffix.lower() == ".tex" for item in self.items)
+        ):
+            self.status_label.setText(self.t("ai_active"))
+        if populated and not self.queue.selectedIndexes():
+            self.queue.setCurrentCell(0, 0)
+        self._selection_actions()
         self.language_combo.setEnabled(not self._busy)
         self.dropzone.setEnabled(not self._busy)
-        for button in self.actions:
-            button.setEnabled(not self._busy)
+        self.quick_button.setEnabled(not self._busy)
+        self.home.setEnabled(not self._busy)
+        for action in self.actions:
+            action.setEnabled(not self._busy)
+        has_result = any(item.output for item in self.items)
+        self.process_button.setObjectName("secondary" if has_result else "primary")
+        self.process_button.setIcon(
+            QIcon() if has_result else QIcon(symbol("check", "#FFFFFF", 18))
+        )
+        self.process_button.style().unpolish(self.process_button)
+        self.process_button.style().polish(self.process_button)
         self.process_button.setText(
             self.t(
                 "apply_selected"
@@ -749,9 +1081,14 @@ class MainWindow(SettingsMixin, QMainWindow):
             self.cancel_task()
             event.ignore()
         else:
+            self.probe_timer.stop()
+            self.initial_update.stop()
+            self.update_timer.stop()
             super().closeEvent(event)
 
     def _start(self, function, on_done, *args, on_error=None, **kwargs) -> None:
+        self.progress.setValue(0)
+        self.status_label.setText(self.t("processing", value=0))
         self._set_busy(True)
         self._started_at = time.monotonic()
         worker = TaskWorker(function, *args, **kwargs)

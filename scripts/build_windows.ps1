@@ -32,7 +32,7 @@ if ($LASTEXITCODE) { throw "OCR model verification failed" }
     --name MathFixer `
     --paths src `
     --add-binary "$pandocPath;." `
-    --add-data "src/mathfixer/resources/mathfixer-logo.svg;mathfixer/resources" `
+    --add-data "src/mathfixer/resources;mathfixer/resources" `
     --add-data "THIRD_PARTY_NOTICES.md;." `
     --collect-data rapid_latex_ocr `
     --collect-binaries onnxruntime `

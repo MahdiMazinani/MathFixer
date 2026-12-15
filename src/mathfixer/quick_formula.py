@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from PySide6.QtCore import QMimeData, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QMimeData, QSize, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QImageReader, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
-    QLabel,
+    QMenu,
     QPlainTextEdit,
-    QPushButton,
+    QSizePolicy,
     QVBoxLayout,
 )
 
@@ -30,6 +30,7 @@ from .math_syntax import pasted_markup
 from .preview import render_svg
 from .repair import repair_formula
 from .style_picker import choose_style
+from .ui_parts import button, label
 from .word_transfer import transfer, unicode_math
 from .workers import TaskWorker
 
@@ -149,7 +150,9 @@ class QuickFormulaDialog(QDialog):
             Qt.LayoutDirection.RightToLeft if language == "fa" else Qt.LayoutDirection.LeftToRight
         )
         self.setWindowTitle(self.t("quick_math"))
-        self.resize(790, 630)
+        self.resize(
+            QSize(800, 660).boundedTo(self.screen().availableGeometry().size() - QSize(30, 60))
+        )
         self.equation_style = getattr(parent, "equation_style", None)
         self.history = getattr(parent, "formula_history", [])
         self.photo_tex = None
@@ -158,20 +161,36 @@ class QuickFormulaDialog(QDialog):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.refresh)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 12, 18, 12)
-        layout.setSpacing(6)
-
-        def action(key, callback):
-            b = QPushButton(self.t(key))
-            b.setAutoDefault(False)
-            b.clicked.connect(callback)
-            return b
+        layout.setContentsMargins(23, 16, 23, 17)
+        layout.setSpacing(8)
+        header = QHBoxLayout()
+        header.addWidget(label(self.t("quick_title"), "title"))
+        header.addStretch()
+        self.recent = QComboBox()
+        self.recent.setAccessibleName(self.t("history"))
+        self.recent.setFixedWidth(189)
+        self.recent.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.recent.setMinimumContentsLength(12)
+        self.recent.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.recent.activated.connect(self.recall)
+        self.forget_button = button("", self.forget, "", "trash")
+        self.forget_button.setToolTip(self.t("clear_history"))
+        self.forget_button.setAccessibleName(self.t("clear_history"))
+        self.forget_button.setFixedWidth(40)
+        header.addWidget(self.recent)
+        header.addWidget(self.forget_button)
+        self.fill_history()
+        layout.addLayout(header)
+        help_text = label(self.t("quick_sub"), "subtitle")
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
 
         def heading(key):
             row = QHBoxLayout()
-            title = QLabel(self.t(key))
-            title.setObjectName("section")
-            row.addWidget(title)
+            row.setSpacing(6)
+            row.addWidget(label(self.t(key), "section"))
             row.addStretch()
             layout.addLayout(row)
             return row
@@ -180,77 +199,69 @@ class QuickFormulaDialog(QDialog):
             edit = FormulaEdit() if key == "quick_input" else QPlainTextEdit()
             edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             edit.setAccessibleName(self.t(key))
-            edit.setStyleSheet('QPlainTextEdit {font: 12pt "Consolas"; padding: 8px;}')
-            edit.setMinimumHeight(60)
+            edit.setStyleSheet(
+                'QPlainTextEdit {font: 16px "Consolas", "DejaVu Sans Mono"; padding: 9px;}'
+            )
+            edit.setMinimumHeight(57)
             edit.setTabChangesFocus(True)
             layout.addWidget(edit, 1)
             return edit
 
-        recents = QHBoxLayout()
-        self.recent = QComboBox()
-        self.recent.setMinimumContentsLength(12)
-        self.recent.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.recent.activated.connect(self.recall)
-        self.fill_history()
-        recents.addWidget(self.recent, 1)
-        recents.addWidget(action("clear_history", self.forget))
-        self.style_button = action("equation_style", self.appearance)
-        recents.addWidget(self.style_button)
-        layout.addLayout(recents)
-        top = heading("quick_input")
-        self.detected = QLabel()
+        top = heading("input_step")
+        self.detected = label("", "subtitle")
         top.addWidget(self.detected)
-        top.addWidget(action("photo", self.browse_image))
-        top.addWidget(action("quick_example", self.example))
-        top.addWidget(action("quick_clear", self.clear))
-        top.addWidget(action("quick_paste", self.paste))
+        top.addWidget(button(self.t("quick_example"), self.example, "text"))
+        top.addWidget(button(self.t("quick_clear"), self.clear, "text"))
+        top.addWidget(button(self.t("photo"), self.browse_image, "", "image"))
+        top.addWidget(button(self.t("quick_paste"), self.paste, "", "paste"))
         self.source = editor("quick_input")
         self.source.image.connect(self.read_image)
         self.source.setToolTip(self.t("photo_hint"))
         self.source.setPlaceholderText(r"frac{a+b}{c}    ·    x² + y² = z²    ·    \sqrt{x+1}")
-        second = heading("quick_fixed")
-        second.addWidget(action("quick_reset", self.repair))
+        second = heading("edit_step")
+        second.addWidget(button(self.t("quick_reset"), self.repair, "text"))
         self.output = editor("quick_fixed")
         self.output.setPlaceholderText(self.t("quick_edit"))
-        heading("quick_preview")
-        self.preview = QLabel()
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setTextFormat(Qt.TextFormat.PlainText)
-        self.preview.setWordWrap(True)
-        self.preview.setMinimumHeight(110)
-        self.preview.setStyleSheet(
-            "background: white; color:#344963; border-radius:10px; padding:10px"
-        )
+        third = heading("result_step")
+        self.style_button = button(self.t("equation_style"), self.appearance, "text", "settings")
+        third.addWidget(self.style_button)
         pictures = QHBoxLayout()
-        self.original = QLabel()
-        self.original.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.original.setStyleSheet("background:white;border-radius:10px")
+        self.original = label("")
+        self.preview = label("")
+        for view, stretch in ((self.original, 1), (self.preview, 2)):
+            view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            view.setWordWrap(True)
+            view.setMinimumHeight(86)
+            view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+            view.setStyleSheet(
+                "background:white;color:#435778;border:1px solid #DCE4F3;border-radius:12px;padding:8px;"
+            )
+            pictures.addWidget(view, stretch)
         self.original.hide()
-        pictures.addWidget(self.original, 1)
-        pictures.addWidget(self.preview, 2)
         layout.addLayout(pictures, 2)
-        self.status = QLabel()
+        self.status = label("", "subtitle")
         self.status.setWordWrap(True)
-        self.status.setMinimumHeight(34)
+        self.status.setMinimumHeight(28)
         layout.addWidget(self.status)
         self.job = None
-        self.linear = action("copy_linear", self.copy_linear)
-        self.native = action("copy_native", lambda: self.native_transfer(False))
-        self.insert = action("insert_native", lambda: self.native_transfer(True))
-        tools = QHBoxLayout()
-        for button in (self.linear, self.native, self.insert):
-            tools.addWidget(button)
-        layout.addLayout(tools)
         bottom = QHBoxLayout()
-        bottom.addWidget(action("quick_close", self.reject))
+        bottom.addWidget(button(self.t("quick_close"), self.reject, "text"))
         bottom.addStretch()
-        self.latex = action("quick_latex", self.copy_latex)
-        bottom.addWidget(self.latex)
-        self.word = action("quick_copy", self.copy_word)
-        self.word.setObjectName("primary")
+        self.formats = button(self.t("more_copy"), None, "menu")
+        menu = QMenu(self.formats)
+        self.latex = menu.addAction(self.t("quick_latex"), self.copy_latex)
+        self.linear = menu.addAction(self.t("copy_linear"), self.copy_linear)
+        self.native = menu.addAction(self.t("copy_native"), lambda: self.native_transfer(False))
+        self.native.setVisible(sys.platform == "win32")
+        self.formats.setMenu(menu)
+        bottom.addWidget(self.formats)
+        self.insert = button(self.t("insert_native"), lambda: self.native_transfer(True))
+        self.insert.setVisible(sys.platform == "win32")
+        self.insert.setToolTip(self.t("quick_os"))
+        bottom.addWidget(self.insert)
+        self.word = button(self.t("quick_copy"), self.copy_word, "primary", "copy")
         self.word.setToolTip("Ctrl+Enter")
+        self.word.setMinimumWidth(140)
         bottom.addWidget(self.word)
         layout.addLayout(bottom)
         self.shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
@@ -269,6 +280,8 @@ class QuickFormulaDialog(QDialog):
             self.edited()
 
     def fill_history(self):
+        self.recent.setVisible(bool(self.history))
+        self.forget_button.setVisible(bool(self.history))
         self.recent.clear()
         self.recent.addItem(self.t("history"))
         for tex in self.history:
@@ -387,6 +400,7 @@ class QuickFormulaDialog(QDialog):
         self.set_ready(False)
         ready = bool(self.output.toPlainText().strip())
         self.latex.setEnabled(ready)
+        self.formats.setEnabled(ready)
         self.preview.setText(self.t("quick_wait" if ready else "quick_hint"))
         self.status.clear()
         if ready:
@@ -401,17 +415,33 @@ class QuickFormulaDialog(QDialog):
             if self.equation_style:
                 xml = self.equation_style.mathml(xml)
             pix = math_preview(xml)
-            width = (self.width() - 80) if not self.photo_tex else self.width() - 340
-            if pix.width() > width:
-                pix = pix.scaledToWidth(max(100, width), Qt.TransformationMode.SmoothTransformation)
         except Exception:
             self.preview.setText(self.t("no_preview"))
             self.status.setText(self.t("quick_invalid"))
             return
         self.xml = xml
-        self.preview.setPixmap(pix)
+        self.full_pix = pix
+        self.fit_preview()
         self.status.setText(self.t("photo_verify" if self.photo_tex else "quick_check"))
         self.set_ready(True)
+
+    def fit_preview(self):
+        target = self.preview.size() - QSize(20, 20)
+        if target.isEmpty() or self.full_pix.size().boundedTo(target) == self.full_pix.size():
+            self.preview.setPixmap(self.full_pix)
+        else:
+            self.preview.setPixmap(
+                self.full_pix.scaled(
+                    target,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "xml", None) and hasattr(self, "full_pix"):
+            self.fit_preview()
 
     def set_ready(self, ready):
         self.word.setEnabled(ready)

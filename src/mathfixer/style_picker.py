@@ -13,12 +13,15 @@ from PySide6.QtWidgets import (
 from .equation_style import EquationStyle
 
 
-def choose_style(parent):
+def choose_style(parent, owner=None):
     t = parent.t
     current = parent.equation_style or EquationStyle()
-    d = QDialog(parent)
+    d = QDialog(owner or parent)
+    d.setLayoutDirection(parent.layoutDirection())
     d.setWindowTitle(t("equation_style"))
     layout = QFormLayout(d)
+    layout.setContentsMargins(22, 18, 22, 18)
+    layout.setSpacing(12)
     enabled = QCheckBox(t("custom_style"))
     enabled.setChecked(True)
     layout.addRow(enabled)
@@ -44,6 +47,9 @@ def choose_style(parent):
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
     )
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setObjectName("primary")
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setText(t("done"))
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(t("cancel"))
     layout.addRow(buttons)
     buttons.rejected.connect(d.reject)
 
@@ -63,4 +69,6 @@ def choose_style(parent):
     buttons.accepted.connect(accept)
     for widget in (font, size, color):
         enabled.toggled.connect(widget.setEnabled)
-    return d.exec()
+    result = d.exec()
+    d.deleteLater()
+    return result
