@@ -18,14 +18,17 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QMessageBox,
     QPlainTextEdit,
+    QProgressDialog,
     QSizePolicy,
     QVBoxLayout,
 )
 
+from . import ocr_pack
 from .formula_input import WORD_FORMATS as WORD_FORMATS
 from .formula_input import FormulaEdit, clean_export, image_source, kind, math_clipboard
-from .formula_ocr import MAX_PIXELS, recognize
+from .formula_ocr import MAX_PIXELS
 from .i18n import tr
 from .math_syntax import pasted_markup
 from .preview import render_svg
@@ -354,10 +357,79 @@ class QuickFormulaDialog(QDialog):
         if self.job is not None:
             return
         self.timer.stop()
+        info = ocr_pack.manifest()
+        if info and not ocr_pack.reader(info).is_file():
+            box = QMessageBox(self)
+            box.setWindowTitle(self.t("ocr_title"))
+            box.setText(self.t("ocr_offer").format(size=round(info["size"] / 1e6)))
+            download = box.addButton(self.t("ocr_get"), QMessageBox.ButtonRole.AcceptRole)
+            local = box.addButton(self.t("ocr_local"), QMessageBox.ButtonRole.ActionRole)
+            box.addButton(self.t("cancel"), QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            source = None
+            chosen = box.clickedButton()
+            box.deleteLater()
+            if chosen is local:
+                source, _ = QFileDialog.getOpenFileName(
+                    self, self.t("ocr_local"), "", "ZIP (*.zip)"
+                )
+                if not source:
+                    return
+            elif chosen is not download:
+                return
+            self.pending_photo = photo
+            self.setup_progress = QProgressDialog(
+                self.t("ocr_installing"), self.t("cancel"), 0, 100, self
+            )
+            self.setup_progress.setWindowModality(Qt.WindowModality.WindowModal)
+            self.setup_progress.setWindowTitle(self.t("ocr_title"))
+            self.setup_progress.setAutoClose(False)
+            self.setup_progress.setAutoReset(False)
+            self.job = TaskWorker(ocr_pack.install, info, source)
+            self.setup_progress.canceled.connect(self.job.cancel.set)
+            self.job.signals.progress.connect(self.install_progress)
+            self.job.signals.completed.connect(self.install_done)
+            self.job.signals.failed.connect(self.install_failed)
+            self.job.signals.cancelled.connect(self.install_cancelled)
+            self.setup_progress.show()
+            QThreadPool.globalInstance().start(self.job)
+            return
         self.pending_photo = photo
+        self.run_ocr()
+
+    def install_progress(self, value, _detail):
+        if not self.setup_progress.wasCanceled():
+            self.setup_progress.setValue(value)
+
+    def finish_setup(self):
+        self.setup_progress.hide()
+        self.setup_progress.deleteLater()
+        self.job = None
+
+    def install_done(self, _target):
+        if self.job.cancel.is_set():
+            self.install_cancelled()
+            return
+        self.finish_setup()
+        self.run_ocr()
+
+    def install_failed(self, _detail):
+        if self.job.cancel.is_set():
+            self.install_cancelled()
+            return
+        self.finish_setup()
+        self.pending_photo = None
+        self.status.setText(self.t("ocr_install_error"))
+
+    def install_cancelled(self):
+        self.finish_setup()
+        self.pending_photo = None
+        self.status.setText(self.t("ocr_aborted"))
+
+    def run_ocr(self):
         self.status.setText(self.t("read_photo"))
         self.setEnabled(False)
-        self.job = TaskWorker(recognize, photo)
+        self.job = TaskWorker(ocr_pack.read_photo, self.pending_photo)
         self.job.signals.completed.connect(self.recognized)
         self.job.signals.failed.connect(self.ocr_failed)
         QThreadPool.globalInstance().start(self.job)

@@ -88,8 +88,16 @@ jobs:
             throw "Frozen MathFixer.exe could not convert a real DOCX with embedded Pandoc."
           }
 
+      - name: Install optional reader locally and recognize a formula
+        shell: pwsh
+        run: |
+          $reader = Start-Process -FilePath 'dist\MathFixer\MathFixer.exe' -ArgumentList '--self-test smoke-input.docx with-ocr.docx dist\MathFixer-OCR.zip' -WorkingDirectory $PWD -PassThru
+          if (!$reader.WaitForExit(120000) -or $reader.ExitCode -ne 0) {
+            if (Test-Path "with-ocr.error.txt") { Get-Content "with-ocr.error.txt" }
+            throw 'OCR installation or inference failed'
+          }
       - name: Measure first visible window against 2.3.0
-        if: github.ref == 'refs/heads/mathfixer-2.5.0'
+        if: github.ref == 'refs/heads/mathfixer-2.5.1'
         shell: pwsh
         run: ./scripts/measure_startup.ps1
       - name: Build installer
@@ -107,12 +115,17 @@ jobs:
           if (!$check.WaitForExit(60000) -or $check.ExitCode -ne 0 -or !(Test-Path installed-output.docx)) { throw 'Installed conversion failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Setup-2.5.0
+          name: MathFixer-OCR-2.5.1
+          path: dist/MathFixer-OCR.zip
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MathFixer-Setup-2.5.1
           path: dist/MathFixer-Setup.exe
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Portable-2.5.0
+          name: MathFixer-Portable-2.5.1
           path: dist/MathFixer/
           retention-days: 30
 

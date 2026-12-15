@@ -46,6 +46,14 @@ jobs:
             if (Test-Path $errorPath) { Get-Content $errorPath }
             throw "Frozen MathFixer.exe could not convert a real DOCX with embedded Pandoc."
           }
+      - name: Install optional reader locally and recognize a formula
+        shell: pwsh
+        run: |
+          $reader = Start-Process -FilePath 'dist\MathFixer\MathFixer.exe' -ArgumentList '--self-test smoke-input.docx with-ocr.docx dist\MathFixer-OCR.zip' -WorkingDirectory $PWD -PassThru
+          if (!$reader.WaitForExit(120000) -or $reader.ExitCode -ne 0) {
+            if (Test-Path "with-ocr.error.txt") { Get-Content "with-ocr.error.txt" }
+            throw 'OCR installation or inference failed'
+          }
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build installer and sign when a certificate is configured
@@ -77,7 +85,9 @@ jobs:
           Copy-Item examples package\examples -Recurse
           Compress-Archive -Path package\* -DestinationPath MathFixer-Windows-Portable.zip -Force
           Copy-Item dist\MathFixer-Setup.exe MathFixer-Setup.exe
+          Copy-Item dist/MathFixer-OCR.zip MathFixer-OCR.zip
           $checksums = @(
+            (Get-FileHash MathFixer-OCR.zip -Algorithm SHA256).Hash.ToLower() + "  MathFixer-OCR.zip"
             (Get-FileHash MathFixer-Windows-Portable.zip -Algorithm SHA256).Hash.ToLower() + "  MathFixer-Windows-Portable.zip"
             (Get-FileHash MathFixer-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  MathFixer-Setup.exe"
           )
@@ -88,6 +98,7 @@ jobs:
           path: |
             MathFixer-Windows-Portable.zip
             MathFixer-Setup.exe
+            MathFixer-OCR.zip
             SHA256SUMS.txt
 
   publish-release:
@@ -106,7 +117,7 @@ jobs:
         run: |
           TAG="$GITHUB_REF_NAME"
           TAG="${TAG#release-}"
-          gh release create "$TAG" MathFixer-Windows-Portable.zip MathFixer-Setup.exe SHA256SUMS.txt \
+          gh release create "$TAG" MathFixer-Windows-Portable.zip MathFixer-Setup.exe MathFixer-OCR.zip SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "MathFixer $TAG" \

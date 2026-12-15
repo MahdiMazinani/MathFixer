@@ -2,6 +2,13 @@ from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "en": {
+        "ocr_aborted": "Setup cancelled. Document and text tools remain available.",
+        "ocr_install_error": "Setup failed. Check your connection and free space, or select the OCR ZIP from the same build. Try the image again to retry.",
+        "ocr_installing": "Preparing the offline reader…",
+        "ocr_get": "Download and install",
+        "ocr_local": "Choose ZIP file",
+        "ocr_offer": "Image recognition requires a one-time download of about {size} MB. Your image stays on this device. You can also select the matching MathFixer-OCR.zip file.",
+        "ocr_title": "Enable offline formula recognition",
         "invalid_path": "Check the highlighted file or folder path.",
         "different_files": "Choose two different files.",
         "compare_start": "Compare pages",
@@ -267,6 +274,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "state_cancelled": "Cancelled",
     },
     "fa": {
+        "ocr_aborted": "نصب لغو شد. ابزارهای سند و متن همچنان در دسترس‌اند.",
+        "ocr_install_error": "نصب انجام نشد. اتصال و فضای خالی را بررسی کنید یا فایل ZIP تشخیص تصویر همان بسته را انتخاب کنید. برای تلاش دوباره، تصویر را وارد کنید.",
+        "ocr_installing": "در حال آماده‌سازی تشخیص آفلاین…",
+        "ocr_get": "دانلود و نصب",
+        "ocr_local": "انتخاب فایل ZIP",
+        "ocr_offer": "برای تشخیص تصویر، یک‌بار حدود {size} مگابایت دانلود لازم است. تصویر شما روی همین دستگاه می‌ماند. اگر فایل MathFixer-OCR.zip این نسخه را دارید، آن را انتخاب کنید.",
+        "ocr_title": "فعال‌سازی تشخیص آفلاین فرمول",
         "invalid_path": "مسیر فایل یا پوشهٔ انتخاب‌شده را بررسی کنید.",
         "different_files": "دو فایل متفاوت انتخاب کنید.",
         "compare_start": "مقایسهٔ صفحه‌ها",

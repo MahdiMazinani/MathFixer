@@ -75,3 +75,9 @@ def recognize(image: bytes | Path, *, progress=None):
     if not tex.strip() or len(tex) > 2048:
         raise ValueError("No readable formula")
     return tex.strip()
+
+
+if __name__ == "__main__":
+    # Frozen helper receives the image only over a local pipe.
+    answer = recognize(sys.stdin.buffer.read(32_000_001))
+    sys.stdout.buffer.write(answer.encode("utf-8"))
