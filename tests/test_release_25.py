@@ -9,13 +9,11 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from lxml import etree
-from PIL import Image
 from test_pdf_compare import write_blank_pdf
 
 from mathfixer.conversion_service import compare_pdf_task
 from mathfixer.detector import detect_formulas
 from mathfixer.equation_style import EquationStyle
-from mathfixer.formula_ocr import recognize
 from mathfixer.math_syntax import pasted_markup
 from mathfixer.pandoc_backend import NS
 from mathfixer.updates import latest
@@ -39,22 +37,6 @@ class Features(unittest.TestCase):
         ]:
             self.assertEqual(pasted_markup("<math>" + xml + "</math>")[0], tex)
         self.assertIsNone(pasted_markup("<math><merror/></math>"))
-
-    def test_ocr_offline(self):
-        data = BytesIO()
-        img = Image.new("RGB", (80, 35), "white")
-        img.save(data, "PNG")
-        with self.assertRaises(ValueError):
-            recognize(data.getvalue())
-        img.putpixel((10, 20), (0, 0, 0))
-        data = BytesIO()
-        img.save(data, "PNG")
-        with (
-            tempfile.TemporaryDirectory() as work,
-            patch("mathfixer.formula_ocr.model_folder", return_value=Path(work)),
-            self.assertRaises(FileNotFoundError),
-        ):
-            recognize(data.getvalue())
 
     @patch("mathfixer.updates.urlopen")
     def test_updates(self, urlopen):
@@ -106,7 +88,7 @@ class Desktop(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_mathtype_and_history(self):
-        from mathfixer.quick_formula import QuickFormulaDialog, word_mime
+        from mathfixer.quick_formula import QuickFormulaDialog
 
         q = QuickFormulaDialog("fa")
         self.addCleanup(q.reject)
@@ -118,7 +100,10 @@ class Desktop(unittest.TestCase):
         q.remember()
         q.remember()
         self.assertEqual(len(q.history), 1)
-        mime = word_mime(q.xml)
+        from PySide6.QtCore import QMimeData
+
+        mime = QMimeData()
+        mime.setData("application/mathml+xml", q.xml.encode())
         q.clear()
         q.source.insertFromMimeData(mime)
         self.assertEqual(q.detected.text(), "MathML")
@@ -127,22 +112,6 @@ class Desktop(unittest.TestCase):
         self.assertEqual(q.output.toPlainText(), r"\frac{a}{b}")
         q.forget()
         self.assertFalse(q.history)
-
-    def test_clipboard_image(self):
-        from PySide6.QtCore import QMimeData
-        from PySide6.QtGui import QImage
-
-        from mathfixer.formula_input import FormulaEdit
-
-        edit = FormulaEdit()
-        mime = QMimeData()
-        img = QImage(100, 50, QImage.Format.Format_RGB32)
-        img.fill(0)
-        mime.setImageData(img)
-        output = []
-        edit.image.connect(output.append)
-        edit.insertFromMimeData(mime)
-        self.assertTrue(output[0].startswith(b"\x89PNG"))
 
     def test_bulk_review(self):
         from PySide6.QtWidgets import QMessageBox

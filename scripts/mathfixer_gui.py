@@ -12,24 +12,14 @@ def _bundled_self_test(input_path: Path, output_path: Path) -> int:
 
         from mathfixer.docx_engine import convert_document
         from mathfixer.preview import render_formula
-        from mathfixer.quick_formula import fix_single, math_preview, word_mathml, word_mime
+        from mathfixer.quick_formula import fix_single, math_preview, word_mathml
 
         app = QApplication.instance() or QApplication([])
         if render_formula(r"\frac{1}{2}").isNull():
             raise RuntimeError("Bundled formula preview could not render.")
         xml = word_mathml(fix_single("frac{a}{b}"))
-        if "<mfrac>" not in xml or math_preview(xml).isNull() or word_mime(xml).text() != "(a)/(b)":
+        if "<mfrac>" not in xml or math_preview(xml).isNull():
             raise RuntimeError("Bundled quick formula conversion failed.")
-        from PySide6.QtCore import QBuffer, QIODevice
-
-        from mathfixer.formula_ocr import recognize
-
-        png = QBuffer()
-        png.open(QIODevice.OpenModeFlag.WriteOnly)
-        render_formula("x^2+y^2=z^2").save(png, "PNG")
-        prediction = recognize(bytes(png.data()))
-        if not all(ch in prediction for ch in "xyz="):
-            raise RuntimeError(f"Bundled OCR smoke failed {prediction!r}")
         app.processEvents()
 
         report = convert_document(

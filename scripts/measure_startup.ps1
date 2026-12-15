@@ -1,11 +1,5 @@
 # Compare the first visible main window, including unpacking and Python boot.
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:RUNNER_TEMP 'baseline'
-New-Item $root -ItemType Directory -Force | Out-Null
-$zip = Join-Path $root 'old.zip'
-Invoke-WebRequest 'https://github.com/MahdiMazinani/MathFixer/releases/download/v2.3.0/MathFixer-Windows-Portable.zip' -OutFile $zip
-if ((Get-FileHash $zip).Hash -ne 'f997259f4150420aa00bd4c695f8b59beec6da69453db2e203f5249d03afbf57') { throw 'Baseline hash differs' }
-Expand-Archive $zip -DestinationPath $root
 function Measure-Window([string]$file) {
     $full = (Resolve-Path $file).Path
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -32,7 +26,6 @@ function Measure-Window([string]$file) {
     }
 }
 foreach ($i in 1..3) {
-    $old = Measure-Window (Join-Path $root 'MathFixer.exe')
     $new = Measure-Window 'dist/MathFixer/MathFixer.exe'
-    Write-Host "WINDOW_MS trial=$i v2.3=$old v2.5=$new"
+    Write-Host "WINDOW_MS trial=$i v2.6=$new"
 }

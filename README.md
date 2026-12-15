@@ -1,6 +1,6 @@
-# MathFixer 2.5.0
+# MathFixer 2.6.0
 
-[2.5 setup and verification / نصب و آزمون](docs/VERIFICATION-2.5.md) · [Verification 2.4 / آزمون نسخهٔ ۲.۴](docs/VERIFICATION-2.4.md) · [DOCX 184](examples/word-184.docx)
+[2.6 setup and verification / نصب و آزمون](docs/VERIFICATION-2.6.md) · [Verification 2.4 / آزمون نسخهٔ ۲.۴](docs/VERIFICATION-2.4.md) · [DOCX 184](examples/word-184.docx)
 
 ## Native math repair, LaTeX project diagnostics, and scientific-document validation
 
@@ -8,15 +8,15 @@
 
 [راهنمای کامل فارسی](README_FA.md) · [Latest Windows release](https://github.com/MahdiMazinani/MathFixer/releases/latest) · [Security](SECURITY.md) · [Architecture](docs/ARCHITECTURE.md)
 
-![MathFixer desktop application](assets/home-en-25.png)
+![MathFixer](assets/mathfixer-logo.svg)
 
-## Start with version 2.5
+## Start with version 2.6
 
-Choose files for documents, Paste a formula for text, or Formula from image for a screenshot. In Quick formula, More formats includes LaTeX, UnicodeMath and native Word copy. During review, use Row actions for matching formulas.
+English is the default on first launch. Choose Persian in the language menu. In Balanced mode the desktop app automatically selects standalone formulas that pass syntax and preview checks. Use Safe mode for conservative detection. Check any remaining ambiguous delimiters before conversion.
 
-Use Quick formula (Ctrl+Shift+M) to paste text, MathML, a MathType text export or a screenshot of a single typeset formula. Drop an image file or use Win+Shift+S and paste with Ctrl+V in the first box. Recognition runs locally. Check every symbol against the image and edit the proposed LaTeX. The last 15 copied or inserted formulas stay in memory until you clear history or exit.
+Press Ctrl+Shift+M and paste LaTeX, UnicodeMath, MathML or a MathType text export. Check the preview and edit the expression as needed. Image input has been removed.
 
-For an editable equation, open the target document in desktop Word for Windows. Put the cursor in editable text without selecting anything and choose Insert in Word. The document stays unsaved. Native Word copy uses Word itself to copy an equation. Both native actions require desktop Word and Pandoc. Copy for Word (Ctrl+Enter) offers Presentation MathML with a linear text fallback. For plain text, press Alt+= in Word, select UnicodeMath or LaTeX matching the copy button, paste and select Professional.
+Open a document in desktop Word for Windows. Use Native Word copy (Ctrl+Enter) and paste with Ctrl+V, or use Insert in Word at an empty selection. Both actions need Pandoc, included in Windows builds. More formats offers LaTeX and UnicodeMath.
 
 Use Equation style to choose an installed math font, point size and color for new equations. Word controls final font support and spacing. In review, edit one row, apply the edit to similar rows, confirm the count and check before saving. Only visible rows with the same normalized math and risk level are eligible. Failed, ambiguous and independently edited rows are skipped.
 
@@ -426,7 +426,7 @@ CI covers Windows/Linux, Python 3.10–3.12, GUI construction, CodeQL, and relea
 
 ```powershell
 .\scripts\build_windows.ps1 -Python python
-.\scripts\build_installer.ps1 -Version 2.5.0
+.\scripts\build_installer.ps1 -Version 2.6.0
 ```
 
 For signing, pass a PFX path/password to `build_installer.ps1`. GitHub Actions recognizes `MATHFIXER_CERTIFICATE_BASE64` and `MATHFIXER_CERTIFICATE_PASSWORD` secrets. Without them the installer is correctly labeled unsigned.

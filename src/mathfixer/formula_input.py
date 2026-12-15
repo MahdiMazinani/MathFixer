@@ -3,13 +3,8 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, Signal
-from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QPlainTextEdit
-
-from .formula_ocr import IMAGE_SUFFIXES, MAX_PIXELS
 
 WORD_FORMATS = ("MathML", "MathML Presentation")
 
@@ -57,34 +52,10 @@ def math_clipboard(mime):
     return ""
 
 
-def image_source(mime):
-    if mime.hasUrls():
-        urls = mime.urls()
-        if len(urls) == 1 and urls[0].isLocalFile():
-            path = Path(urls[0].toLocalFile())
-            if path.suffix.lower() in IMAGE_SUFFIXES:
-                return path
-    if mime.hasImage():
-        img = mime.imageData()
-        if isinstance(img, QImage):
-            if img.width() * img.height() > MAX_PIXELS:
-                return b""
-            png = QBuffer()
-            png.open(QIODevice.OpenModeFlag.WriteOnly)
-            img.save(png, "PNG")
-            return bytes(png.data())
-    return None
-
-
 class FormulaEdit(QPlainTextEdit):
-    image = Signal(object)
-
     def canInsertFromMimeData(self, mime):
-        return (
-            mime.hasImage()
-            or mime.hasUrls()
-            or bool(math_clipboard(mime))
-            or super().canInsertFromMimeData(mime)
+        return bool(math_clipboard(mime)) or (
+            not mime.hasUrls() and super().canInsertFromMimeData(mime)
         )
 
     def insertFromMimeData(self, mime):
@@ -92,8 +63,5 @@ class FormulaEdit(QPlainTextEdit):
         if xml:
             self.insertPlainText(xml)
             return
-        photo = image_source(mime)
-        if photo is not None:
-            self.image.emit(photo)
-        elif not mime.hasUrls():
+        if not mime.hasUrls():
             super().insertFromMimeData(mime)

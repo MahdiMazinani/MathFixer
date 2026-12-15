@@ -159,6 +159,7 @@ def scan_document(
     input_path: str | os.PathLike[str],
     *,
     mode: DetectionMode = DetectionMode.BALANCED,
+    approve_preview: bool = False,
     progress: ProgressCallback | None = None,
 ) -> ScanResult:
     path = Path(input_path).expanduser().resolve()
@@ -220,6 +221,14 @@ def scan_document(
                 5 + int(35 * (part_index + 1) / max(1, len(names))),
                 f"Scanning {name}",
             )
+    if approve_preview and mode != DetectionMode.SAFE:
+        from .formula_check import preview_ready
+
+        for item in report.candidates:
+            checkpoint()
+            if not item.enabled and preview_ready(item):
+                item.enabled = True
+                item.review_level = "automatic"
     report.detected = len(report.candidates)
     report.repaired = sum(bool(item.repairs) for item in report.candidates)
     return ScanResult(report=report, story_parts=story_parts)
@@ -458,6 +467,7 @@ def convert_document(
     output_path: str | os.PathLike[str],
     *,
     mode: DetectionMode = DetectionMode.BALANCED,
+    approve_preview: bool = False,
     enabled_candidate_ids: set[str] | None = None,
     formula_overrides: dict[str, str] | None = None,
     equation_style=None,
@@ -519,7 +529,7 @@ def convert_document(
                     "Document changed since review. Scan again before applying edits."
                 )
     if scan is None:
-        scan = scan_document(source, mode=mode, progress=progress)
+        scan = scan_document(source, mode=mode, progress=progress, approve_preview=approve_preview)
     report = scan.report
     report.output_path = str(target)
     if enabled_candidate_ids is not None:

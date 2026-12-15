@@ -130,7 +130,7 @@ class MainWindow(SettingsMixin, QMainWindow):
         self._reserved = set()
         self._cancelling = False
         self.settings = QSettings("MathFixer", "MathFixer")
-        self.language = str(self.settings.value("language", "fa"))
+        self.language = str(self.settings.value("language", "en"))
         if self.language not in {"fa", "en"}:
             self.language = "en"
         self.theme_name = str(self.settings.value("theme", "light"))
@@ -223,17 +223,10 @@ class MainWindow(SettingsMixin, QMainWindow):
         start.setSpacing(14)
         start.addWidget(self.dropzone, 1)
         start.addWidget(label(self.t("shortcuts"), "section"))
-        shortcuts = QHBoxLayout()
-        shortcuts.setSpacing(16)
         self.text_tile = tile(
             self.t("text_tile"), self.t("text_note"), "formula", self.quick_formula, rtl
         )
-        self.image_tile = tile(
-            self.t("image_tile"), self.t("image_note"), "image", self.open_photo, rtl
-        )
-        shortcuts.addWidget(self.text_tile, 1)
-        shortcuts.addWidget(self.image_tile, 1)
-        start.addLayout(shortcuts)
+        start.addWidget(self.text_tile)
         main.addWidget(self.home, 1)
         self._build_queue(main)
         self._build_preferences()
@@ -446,13 +439,6 @@ class MainWindow(SettingsMixin, QMainWindow):
             self.queue.setFocus()
         else:
             self.choose_files()
-
-    def open_photo(self):
-        name, _ = QFileDialog.getOpenFileName(
-            self, self.t("photo"), "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
-        )
-        if name:
-            self.quick_formula(Path(name))
 
     def _size_content(self):
         compact = self.width() < 990 or self.height() < 685
@@ -690,14 +676,12 @@ class MainWindow(SettingsMixin, QMainWindow):
 
         choose_style(self, self.preferences)
 
-    def quick_formula(self, photo=None):
+    def quick_formula(self):
         from .quick_formula import QuickFormulaDialog
 
         dialog = QuickFormulaDialog(self.language, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.open()
-        if isinstance(photo, Path):
-            dialog.read_image(photo)
 
     def show_help(self) -> None:
         d = QDialog(self)
@@ -859,12 +843,6 @@ class MainWindow(SettingsMixin, QMainWindow):
     def add_paths(self, paths: list[str]) -> None:
         if self._busy:
             return
-        if len(paths) == 1 and Path(paths[0]).is_file():
-            from .formula_ocr import IMAGE_SUFFIXES
-
-            if Path(paths[0]).suffix.lower() in IMAGE_SUFFIXES:
-                self.quick_formula(Path(paths[0]))
-                return
         self.status_label.setText(self.t("privacy"))
         existing = {item.path for item in self.items}
         for raw in paths:

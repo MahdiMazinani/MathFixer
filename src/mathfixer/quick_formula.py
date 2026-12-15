@@ -1,20 +1,17 @@
-"""One local formula, from editable text to the MathML pasted by Word."""
+"""One local formula, from editable text to a native Word equation."""
 
 from __future__ import annotations
 
 import contextlib
 import re
 import sys
-from pathlib import Path
-from xml.etree import ElementTree as ET
 
-from PySide6.QtCore import QMimeData, QSize, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QImageReader, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -23,9 +20,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .formula_input import WORD_FORMATS as WORD_FORMATS
-from .formula_input import FormulaEdit, clean_export, image_source, kind, math_clipboard
-from .formula_ocr import MAX_PIXELS, recognize
+from .formula_check import LIMIT, word_mathml
+from .formula_input import FormulaEdit, clean_export, kind, math_clipboard
 from .i18n import tr
 from .math_syntax import pasted_markup
 from .preview import render_svg
@@ -34,9 +30,6 @@ from .style_picker import choose_style
 from .ui_parts import button, label
 from .word_transfer import transfer, unicode_math
 from .workers import TaskWorker
-
-LIMIT = 2048
-MATHML = "http://www.w3.org/1998/Math/MathML"
 
 
 def fix_single(source: str) -> str:
@@ -81,59 +74,6 @@ def fix_single(source: str) -> str:
     if not fixed:
         raise ValueError("Empty expression")
     return fixed
-
-
-def word_mathml(tex: str) -> str:
-    from latex2mathml.converter import convert
-
-    if not tex.strip() or len(tex) > LIMIT or re.search(r"(?<!\\)\$", tex):
-        raise ValueError("Expected unwrapped LaTeX")
-    # Aligned rows need table markup instead of literal '&' in MathML.
-    aligned = re.fullmatch(r"\\begin\{(aligned|align\*?)\}(.*)\\end\{\1\}", tex, re.S)
-    if aligned:
-        rows = aligned[2].split(r"\\")
-        cols = max(len(r.split("&")) for r in rows)
-        tex = r"\begin{array}{" + ("rl" * cols)[:cols] + "}" + aligned[2] + r"\end{array}"
-    xml = convert(tex)
-    root = ET.fromstring(xml)
-    if root.tag != "{" + MATHML + "}math" or not "".join(root.itertext()).strip():
-        raise ValueError("Empty result")
-    arity = {
-        "mfrac": 2,
-        "mroot": 2,
-        "msup": 2,
-        "msub": 2,
-        "msubsup": 3,
-        "mover": 2,
-        "munder": 2,
-        "munderover": 3,
-    }
-    for node in root.iter():
-        tag = node.tag.rsplit("}", 1)[-1]
-        if tag == "merror" or (tag == "mi" and re.search(r"\\[A-Za-z]+", node.text or "")):
-            raise ValueError("Unsupported command")
-        if tag in arity and len(node) != arity[tag]:
-            raise ValueError("Incomplete expression")
-        if tag in ("mfrac", "mroot", "msqrt") and any(
-            not "".join(c.itertext()).strip() for c in node
-        ):
-            raise ValueError("Missing argument")
-    return xml
-
-
-def word_mime(xml: str, fallback: str = "") -> QMimeData:
-    data = QMimeData()
-    raw = (xml + "\0").encode("utf-16-le")
-    for name in WORD_FORMATS:
-        data.setData(f'application/x-qt-windows-mime;value="{name}"', raw)
-    data.setData("application/mathml+xml", xml.encode("utf-8"))
-    try:
-        data.setText(unicode_math(xml))
-    except ValueError:
-        if not fallback:
-            raise
-        data.setText(fallback)
-    return data
 
 
 def math_preview(xml):
@@ -189,7 +129,7 @@ class FormulaPicture(QLabel):
 class QuickFormulaDialog(QDialog):
     def __init__(self, language, parent=None):
         super().__init__(parent)
-        self.t = lambda key: tr(language, key)
+        self.t = lambda key, **values: tr(language, key, **values)
         self.setLayoutDirection(
             Qt.LayoutDirection.RightToLeft if language == "fa" else Qt.LayoutDirection.LeftToRight
         )
@@ -199,7 +139,6 @@ class QuickFormulaDialog(QDialog):
         )
         self.equation_style = getattr(parent, "equation_style", None)
         self.history = getattr(parent, "formula_history", [])
-        self.photo_tex = None
         self.xml = ""
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -256,11 +195,9 @@ class QuickFormulaDialog(QDialog):
         top.addWidget(self.detected)
         top.addWidget(button(self.t("quick_example"), self.example, "text"))
         top.addWidget(button(self.t("quick_clear"), self.clear, "text"))
-        top.addWidget(button(self.t("photo"), self.browse_image, "", "image"))
+
         top.addWidget(button(self.t("quick_paste"), self.paste, "", "paste"))
         self.source = editor("quick_input")
-        self.source.image.connect(self.read_image)
-        self.source.setToolTip(self.t("photo_hint"))
         self.source.setPlaceholderText(r"frac{a+b}{c}    ·    x² + y² = z²    ·    \sqrt{x+1}")
         second = heading("edit_step")
         second.addWidget(button(self.t("quick_reset"), self.repair, "text"))
@@ -269,17 +206,9 @@ class QuickFormulaDialog(QDialog):
         third = heading("result_step")
         self.style_button = button(self.t("equation_style"), self.appearance, "text", "settings")
         third.addWidget(self.style_button)
-        pictures = QHBoxLayout()
-        self.original = FormulaPicture()
         self.preview = FormulaPicture()
-        self.original.setAccessibleName(self.t("original"))
         self.preview.setAccessibleName(self.t("result_step"))
-        self.original.setToolTip(self.t("original"))
-        self.preview.setToolTip(self.t("result_step"))
-        pictures.addWidget(self.original, 1)
-        pictures.addWidget(self.preview, 1)
-        self.original.hide()
-        layout.addLayout(pictures, 2)
+        layout.addWidget(self.preview, 2)
         self.status = label("", "subtitle")
         self.status.setWordWrap(True)
         self.status.setMinimumHeight(28)
@@ -292,16 +221,15 @@ class QuickFormulaDialog(QDialog):
         menu = QMenu(self.formats)
         self.latex = menu.addAction(self.t("quick_latex"), self.copy_latex)
         self.linear = menu.addAction(self.t("copy_linear"), self.copy_linear)
-        self.native = menu.addAction(self.t("copy_native"), lambda: self.native_transfer(False))
-        self.native.setVisible(sys.platform == "win32")
         self.formats.setMenu(menu)
         bottom.addWidget(self.formats)
         self.insert = button(self.t("insert_native"), lambda: self.native_transfer(True))
         self.insert.setVisible(sys.platform == "win32")
         self.insert.setToolTip(self.t("quick_os"))
         bottom.addWidget(self.insert)
-        self.word = button(self.t("quick_copy"), self.copy_word, "primary", "copy")
-        self.word.setToolTip("Ctrl+Enter")
+        self.word = button(self.t("copy_native"), self.copy_word, "primary", "copy")
+        self.word.setVisible(sys.platform == "win32")
+        self.word.setToolTip(self.t("quick_os") + " · Ctrl+Enter")
         self.word.setMinimumWidth(140)
         bottom.addWidget(self.word)
         layout.addLayout(bottom)
@@ -343,62 +271,13 @@ class QuickFormulaDialog(QDialog):
         self.history.clear()
         self.fill_history()
 
-    def browse_image(self):
-        name, _ = QFileDialog.getOpenFileName(
-            self, self.t("photo"), "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)"
-        )
-        if name:
-            self.read_image(Path(name))
-
-    def read_image(self, photo):
-        if self.job is not None:
-            return
-        self.timer.stop()
-        self.pending_photo = photo
-        self.status.setText(self.t("read_photo"))
-        self.setEnabled(False)
-        self.job = TaskWorker(recognize, photo)
-        self.job.signals.completed.connect(self.recognized)
-        self.job.signals.failed.connect(self.ocr_failed)
-        QThreadPool.globalInstance().start(self.job)
-
-    def recognized(self, tex):
-        self.job = None
-        self.setEnabled(True)
-        photo = self.pending_photo
-        self.pending_photo = None
-        pix = QPixmap()
-        if isinstance(photo, Path):
-            reader = QImageReader(str(photo))
-            size = reader.size()
-            if size.isValid() and size.width() * size.height() <= MAX_PIXELS:
-                reader.setAutoTransform(True)
-                pix = QPixmap.fromImage(reader.read())
-        else:
-            pix.loadFromData(photo)
-        self.photo_tex = tex
-        self.source.setPlainText(tex)
-        self.original.setPixmap(pix)
-        self.original.setVisible(not pix.isNull())
-        self.repair()
-
-    def ocr_failed(self, _details):
-        self.pending_photo = None
-        self.job = None
-        self.setEnabled(True)
-        self.status.setText(self.t("photo_error"))
-
     def paste(self):
         mime = QApplication.clipboard().mimeData()
         if mime is not None:
             if xml := math_clipboard(mime):
                 self.source.setPlainText(xml)
                 return
-            photo = image_source(mime)
-            if photo is not None:
-                self.read_image(photo)
-                return
-            if mime.text().strip():
+            if not mime.hasUrls() and mime.text().strip():
                 self.source.setPlainText(mime.text())
                 return
         self.status.setText(self.t("quick_empty_clip"))
@@ -413,11 +292,7 @@ class QuickFormulaDialog(QDialog):
 
     def repair(self):
         raw = self.source.toPlainText().strip()
-        if self.photo_tex != raw:
-            self.photo_tex = None
-            self.original.hide()
-            self.original.setText("")
-        self.detected.setText("OCR → LaTeX" if self.photo_tex else kind(raw))
+        self.detected.setText(kind(raw))
         try:
             fixed = fix_single(raw) if raw else ""
         except (ValueError, RecursionError):
@@ -456,13 +331,12 @@ class QuickFormulaDialog(QDialog):
             return
         self.xml = xml
         self.preview.setPixmap(pix)
-        self.status.setText(self.t("photo_verify" if self.photo_tex else "quick_check"))
+        self.status.setText(self.t("quick_check"))
         self.set_ready(True)
 
     def set_ready(self, ready):
-        self.word.setEnabled(ready)
-        self.native.setEnabled(ready and sys.platform == "win32")
-        self.insert.setEnabled(self.native.isEnabled())
+        self.word.setEnabled(ready and sys.platform == "win32")
+        self.insert.setEnabled(self.word.isEnabled())
         self.linear.setEnabled(False)
         if ready:
             with contextlib.suppress(ValueError):
@@ -499,11 +373,8 @@ class QuickFormulaDialog(QDialog):
     def copy_word(self):
         if self.timer.isActive():
             self.refresh()
-        if not self.xml:
-            return
-        QApplication.clipboard().setMimeData(word_mime(self.xml, self.output.toPlainText().strip()))
-        self.remember()
-        self.status.setText(self.t("quick_done"))
+        if self.word.isEnabled():
+            self.native_transfer(False)
 
     def copy_latex(self):
         tex = self.output.toPlainText().strip()
