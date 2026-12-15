@@ -58,7 +58,7 @@ class QuickFormulaTests(unittest.TestCase):
             raw = bytes(data.data(f'application/x-qt-windows-mime;value="{name}"'))
             self.assertEqual(raw.decode("utf-16-le"), xml + "\0")
         self.assertEqual(bytes(data.data("application/mathml+xml")).decode(), xml)
-        self.assertEqual(data.text(), xml)
+        self.assertEqual(data.text(), "(۳)/(۲)")
 
     def test_quick_without_files(self):
         from mathfixer.gui import MainWindow
@@ -74,11 +74,11 @@ class QuickFormulaTests(unittest.TestCase):
             q.paste()
             self.assertEqual(q.output.toPlainText(), r"\frac{a}{b}")
             q.copy_word()
-            self.assertIn("mfrac", cb.return_value.setMimeData.call_args.args[0].text())
+            self.assertEqual("(a)/(b)", cb.return_value.setMimeData.call_args.args[0].text())
             q.output.setPlainText(r"\sqrt{x}")
             self.assertFalse(q.word.isEnabled())
             q.copy_word()
-            self.assertIn("msqrt", cb.return_value.setMimeData.call_args.args[0].text())
+            self.assertEqual("√(x)", cb.return_value.setMimeData.call_args.args[0].text())
             q.copy_latex()
             cb.return_value.setText.assert_called_once_with(r"\sqrt{x}")
             q.output.setPlainText(r"\frac{1}")

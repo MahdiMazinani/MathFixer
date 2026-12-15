@@ -24,6 +24,6 @@ for name in WORD_FORMATS:
     assert fmt and user.IsClipboardFormatAvailable(fmt), name
     print(name, "is registered on the Windows clipboard")
 assert user.IsClipboardFormatAvailable(13)  # CF_UNICODETEXT
-assert app.clipboard().text() == q.xml
+assert "<math" not in app.clipboard().text() and "/" in app.clipboard().text()
 app.clipboard().clear()
 q.reject()

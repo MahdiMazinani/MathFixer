@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
+import sys
 from xml.etree import ElementTree as ET
 
-from PySide6.QtCore import QMimeData, Qt, QTimer
+from PySide6.QtCore import QMimeData, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,6 +23,8 @@ from .i18n import tr
 from .math_syntax import pasted_markup
 from .preview import render_svg
 from .repair import repair_formula
+from .word_transfer import transfer, unicode_math
+from .workers import TaskWorker
 
 LIMIT = 2048
 MATHML = "http://www.w3.org/1998/Math/MathML"
@@ -104,13 +108,18 @@ def word_mathml(tex: str) -> str:
     return xml
 
 
-def word_mime(xml: str) -> QMimeData:
+def word_mime(xml: str, fallback: str = "") -> QMimeData:
     data = QMimeData()
     raw = (xml + "\0").encode("utf-16-le")
     for name in WORD_FORMATS:
         data.setData(f'application/x-qt-windows-mime;value="{name}"', raw)
     data.setData("application/mathml+xml", xml.encode("utf-8"))
-    data.setText(xml)  # Office also recognizes MathML in CF_UNICODETEXT.
+    try:
+        data.setText(unicode_math(xml))
+    except ValueError:
+        if not fallback:
+            raise
+        data.setText(fallback)
     return data
 
 
@@ -187,6 +196,14 @@ class QuickFormulaDialog(QDialog):
         self.status.setWordWrap(True)
         self.status.setMinimumHeight(34)
         layout.addWidget(self.status)
+        self.job = None
+        self.linear = action("copy_linear", self.copy_linear)
+        self.native = action("copy_native", lambda: self.native_transfer(False))
+        self.insert = action("insert_native", lambda: self.native_transfer(True))
+        tools = QHBoxLayout()
+        for button in (self.linear, self.native, self.insert):
+            tools.addWidget(button)
+        layout.addLayout(tools)
         bottom = QHBoxLayout()
         bottom.addWidget(action("quick_close", self.reject))
         bottom.addStretch()
@@ -235,7 +252,7 @@ class QuickFormulaDialog(QDialog):
     def edited(self):
         self.timer.stop()
         self.xml = ""
-        self.word.setEnabled(False)
+        self.set_ready(False)
         ready = bool(self.output.toPlainText().strip())
         self.latex.setEnabled(ready)
         self.preview.setText(self.t("quick_wait" if ready else "quick_hint"))
@@ -246,7 +263,7 @@ class QuickFormulaDialog(QDialog):
     def refresh(self):
         self.timer.stop()
         self.xml = ""
-        self.word.setEnabled(False)
+        self.set_ready(False)
         try:
             xml = word_mathml(self.output.toPlainText().strip())
             pix = math_preview(xml)
@@ -261,14 +278,47 @@ class QuickFormulaDialog(QDialog):
         self.xml = xml
         self.preview.setPixmap(pix)
         self.status.setText(self.t("quick_check"))
-        self.word.setEnabled(True)
+        self.set_ready(True)
+
+    def set_ready(self, ready):
+        self.word.setEnabled(ready)
+        self.native.setEnabled(ready and sys.platform == "win32")
+        self.insert.setEnabled(self.native.isEnabled())
+        self.linear.setEnabled(False)
+        if ready:
+            with contextlib.suppress(ValueError):
+                self.linear.setEnabled(bool(unicode_math(self.xml)))
+
+    def copy_linear(self):
+        if self.xml and self.linear.isEnabled():
+            QApplication.clipboard().setText(unicode_math(self.xml))
+            self.status.setText(self.t("linear_done"))
+
+    def native_transfer(self, insert):
+        if self.xml and self.job is None:
+            self.status.setText(self.t("native_wait"))
+            self.setEnabled(False)
+            self.job = TaskWorker(transfer, self.output.toPlainText().strip(), insert)
+            self.job.signals.completed.connect(self.transferred)
+            self.job.signals.failed.connect(self.transfer_error)
+            QThreadPool.globalInstance().start(self.job)
+
+    def transferred(self, insert):
+        self.job = None
+        self.setEnabled(True)
+        self.status.setText(self.t("native_inserted" if insert else "native_copied"))
+
+    def transfer_error(self, details):
+        self.job = None
+        self.setEnabled(True)
+        self.status.setText(self.t("native_error"))
 
     def copy_word(self):
         if self.timer.isActive():
             self.refresh()
         if not self.xml:
             return
-        QApplication.clipboard().setMimeData(word_mime(self.xml))
+        QApplication.clipboard().setMimeData(word_mime(self.xml, self.output.toPlainText().strip()))
         self.status.setText(self.t("quick_done"))
 
     def copy_latex(self):

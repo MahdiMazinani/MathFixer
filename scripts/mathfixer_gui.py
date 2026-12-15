@@ -18,7 +18,7 @@ def _bundled_self_test(input_path: Path, output_path: Path) -> int:
         if render_formula(r"\frac{1}{2}").isNull():
             raise RuntimeError("Bundled formula preview could not render.")
         xml = word_mathml(fix_single("frac{a}{b}"))
-        if "<mfrac>" not in xml or math_preview(xml).isNull() or word_mime(xml).text() != xml:
+        if "<mfrac>" not in xml or math_preview(xml).isNull() or word_mime(xml).text() != "(a)/(b)":
             raise RuntimeError("Bundled quick formula conversion failed.")
         app.processEvents()
 
