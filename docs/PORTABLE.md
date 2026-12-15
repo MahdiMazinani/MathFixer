@@ -21,7 +21,7 @@ mkdir deps
 curl -fL https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip -o deps/python312.zip
 python -m pip download --only-binary=:all: --platform win_amd64 --python-version 312 -d deps --require-hashes -r scripts/portable-requirements.txt
 python -m ziglang cc -target x86_64-windows-gnu -Os -municode -Wl,--subsystem,windows -s -o dist/MathFixer.exe scripts/portable_launcher.c
-python scripts/build_portable.py deps dist/word_mathfixer-2.5.0-py3-none-any.whl dist/MathFixer.exe dist/MathFixer-2.5.0-Windows-x64.zip
+python scripts/build_portable.py deps dist/word_mathfixer-2.6.0-py3-none-any.whl dist/MathFixer.exe dist/MathFixer-2.6.0-Windows-x64.zip
 ~~~
 
 The Windows CI job extracts the ZIP and runs `MathFixer.exe --self-test`.

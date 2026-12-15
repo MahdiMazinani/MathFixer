@@ -14,7 +14,6 @@ RESOURCES = Path(__file__).parent / "resources"
 PATHS = {
     "file": "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6M8 12h8m-8 4h6",
     "formula": "M3 19h11m-9-2 8-7-8-7h11m0 12 5 5m-5 0 5-5",
-    "image": "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
     "folder": "M3 5h6l2 3h9q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V6q0-1 1-1zM2 11h20",
     "compare": "M12 2v20M8 5H4q-2 0-2 2v10q0 2 2 2h4M16 5h4q2 0 2 2v10q0 2-2 2h-4M5 9h3m-3 4h3m8-3h3m-3 5h3",
     "settings": "M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
@@ -91,11 +90,11 @@ def tile(text, note, icon, callback, rtl, *, nav=False, active=False):
     row.setContentsMargins(*((14, 6, 14, 6) if nav else (18, 14, 18, 14)))
     badge = glyph(
         icon,
-        ("#fff" if active else "#A9BDDB") if nav else ("#149C90" if icon == "image" else "#4375EF"),
+        ("#fff" if active else "#A9BDDB") if nav else "#4375EF",
         20 if nav else 24,
     )
     if not nav:
-        badge.setObjectName("mint" if icon == "image" else "blue")
+        badge.setObjectName("blue")
         badge.setFixedSize(44, 44)
     row.addWidget(badge)
     col = QVBoxLayout()

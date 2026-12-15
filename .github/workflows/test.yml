@@ -47,8 +47,6 @@ jobs:
       - name: Install Pandoc
         run: choco install pandoc --yes --no-progress
       - run: pip install -e ".[gui]"
-      - name: Verify native Windows math clipboard formats
-        run: python tests/windows_math_clipboard.py
       - name: Verify the native Word bridge (live when Office is present)
         run: python tests/windows_word_smoke.py --disposable-desktop
       - name: Convert a real DOCX through the GUI worker
@@ -88,8 +86,16 @@ jobs:
             throw "Frozen MathFixer.exe could not convert a real DOCX with embedded Pandoc."
           }
 
-      - name: Measure first visible window against 2.3.0
-        if: github.ref == 'refs/heads/mathfixer-2.5.0'
+      - name: Verify the full sample with embedded Pandoc
+        shell: pwsh
+        run: |
+          $sample = Start-Process -FilePath 'dist\MathFixer\MathFixer.exe' -ArgumentList '--self-test examples\word-184.docx verified.docx' -WorkingDirectory $PWD -PassThru
+          if (!$sample.WaitForExit(60000) -or $sample.ExitCode -ne 0 -or !(Test-Path verified.docx)) {
+            if (Test-Path verified.error.txt) { Get-Content verified.error.txt }
+            throw 'Full Word sample failed'
+          }
+      - name: Measure first visible window three times
+        if: github.ref == 'refs/heads/mathfixer-2.6.0'
         shell: pwsh
         run: ./scripts/measure_startup.ps1
       - name: Build installer
@@ -107,13 +113,14 @@ jobs:
           if (!$check.WaitForExit(60000) -or $check.ExitCode -ne 0 -or !(Test-Path installed-output.docx)) { throw 'Installed conversion failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Setup-2.5.0
+          name: MathFixer-Setup-2.6.0
           path: dist/MathFixer-Setup.exe
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Portable-2.5.0
+          name: MathFixer-Portable-2.6.0
           path: dist/MathFixer/
+          compression-level: 9
           retention-days: 30
 
   portable-zip-smoke:

@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.5.0"
+  #define MyAppVersion "2.6.0"
 #endif
 
 [Setup]
@@ -14,8 +14,9 @@ DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
 OutputBaseFilename=MathFixer-Setup
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
+SetupIconFile=..\build\MathFixer.ico
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -24,6 +25,15 @@ UninstallDisplayIcon={app}\MathFixer.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[InstallDelete]
+; Remove only the obsolete bundled image engine from earlier managed installs.
+Type: filesandordirs; Name: "{app}\_internal\formula_models"
+Type: filesandordirs; Name: "{app}\_internal\cv2"
+Type: filesandordirs; Name: "{app}\_internal\onnxruntime"
+Type: filesandordirs; Name: "{app}\_internal\numpy"
+Type: filesandordirs; Name: "{app}\_internal\numpy.libs"
+Type: filesandordirs; Name: "{app}\_internal\tokenizers"
 
 [Files]
 Source: "..\dist\MathFixer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

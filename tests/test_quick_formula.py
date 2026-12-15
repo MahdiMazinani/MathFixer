@@ -51,15 +51,6 @@ class QuickFormulaTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.mod.word_mathml(value)
 
-    def test_word_clipboard_bytes(self):
-        xml = self.mod.word_mathml(r"\frac{۳}{۲}")
-        data = self.mod.word_mime(xml)
-        for name in ("MathML", "MathML Presentation"):
-            raw = bytes(data.data(f'application/x-qt-windows-mime;value="{name}"'))
-            self.assertEqual(raw.decode("utf-16-le"), xml + "\0")
-        self.assertEqual(bytes(data.data("application/mathml+xml")).decode(), xml)
-        self.assertEqual(data.text(), "(۳)/(۲)")
-
     def test_quick_without_files(self):
         from mathfixer.gui import MainWindow
 
@@ -69,7 +60,11 @@ class QuickFormulaTests(unittest.TestCase):
         q = w.findChild(self.mod.QuickFormulaDialog)
         self.assertFalse(q.word.isEnabled())
         self.assertFalse(w.items)
-        with patch.object(self.mod.QApplication, "clipboard") as cb:
+        with (
+            patch.object(self.mod.QApplication, "clipboard") as cb,
+            patch.object(q, "native_transfer") as native,
+            patch.object(self.mod.sys, "platform", "win32"),
+        ):
             from PySide6.QtCore import QMimeData
 
             mime = QMimeData()
@@ -78,17 +73,18 @@ class QuickFormulaTests(unittest.TestCase):
             q.paste()
             self.assertEqual(q.output.toPlainText(), r"\frac{a}{b}")
             q.copy_word()
-            self.assertEqual("(a)/(b)", cb.return_value.setMimeData.call_args.args[0].text())
+            native.assert_called_once_with(False)
             q.output.setPlainText(r"\sqrt{x}")
             self.assertFalse(q.word.isEnabled())
             q.copy_word()
-            self.assertEqual("√(x)", cb.return_value.setMimeData.call_args.args[0].text())
+            self.assertEqual(native.call_count, 2)
             q.copy_latex()
             cb.return_value.setText.assert_called_once_with(r"\sqrt{x}")
             q.output.setPlainText(r"\frac{1}")
             q.copy_word()
             self.assertFalse(q.word.isEnabled())
-            self.assertEqual(cb.return_value.setMimeData.call_count, 2)
+            self.assertEqual(native.call_count, 2)
+            cb.return_value.setMimeData.assert_not_called()
             q.clear()
             self.assertFalse(q.xml)
             self.assertFalse(q.latex.isEnabled())

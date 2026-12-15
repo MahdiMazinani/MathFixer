@@ -1,10 +1,12 @@
-# MathFixer 2.5.0
+# MathFixer 2.6.0
 
-## Start with version 2.5
+## Start with version 2.6
 
-Use Quick formula (Ctrl+Shift+M) to paste text, MathML, a MathType text export or a screenshot of a single typeset formula. Drop an image file or use Win+Shift+S and paste with Ctrl+V in the first box. Recognition runs locally. Check every symbol against the image and edit the proposed LaTeX. The last 15 copied or inserted formulas stay in memory until you clear history or exit.
+English is the default on first launch. Choose Persian in the language menu. In Balanced mode the desktop app automatically selects standalone formulas that pass syntax and preview checks. Use Safe mode for conservative detection. Check any remaining ambiguous delimiters before conversion.
 
-For an editable equation, open the target document in desktop Word for Windows. Put the cursor in editable text without selecting anything and choose Insert in Word. The document stays unsaved. Native Word copy uses Word itself to copy an equation. Both native actions require desktop Word and Pandoc. Copy for Word (Ctrl+Enter) offers Presentation MathML with a linear text fallback. For plain text, press Alt+= in Word, select UnicodeMath or LaTeX matching the copy button, paste and select Professional.
+Press Ctrl+Shift+M and paste LaTeX, UnicodeMath, MathML or a MathType text export. Check the preview and edit the expression as needed. Image input has been removed.
+
+Open a document in desktop Word for Windows. Use Native Word copy (Ctrl+Enter) and paste with Ctrl+V, or use Insert in Word at an empty selection. Both actions need Pandoc, included in Windows builds. More formats offers LaTeX and UnicodeMath.
 
 Use Equation style to choose an installed math font, point size and color for new equations. Word controls final font support and spacing. In review, edit one row, apply the edit to similar rows, confirm the count and check before saving. Only visible rows with the same normalized math and risk level are eligible. Failed, ambiguous and independently edited rows are skipped.
 

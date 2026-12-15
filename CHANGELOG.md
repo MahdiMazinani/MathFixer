@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0
+
+- Remove image recognition, model files and their runtime dependencies. Ship the complete Pandoc executable and defer loading AI providers.
+- Use native Word copy for the primary button and Ctrl+Enter. Keep direct insertion, LaTeX and UnicodeMath.
+- Start new profiles in English and use a multi-resolution Windows icon.
+- Automatically select supported standalone Word formulas after preview validation in the desktop app. Preserve user exclusions, Safe mode and ambiguous interval delimiters.
+
 ## 2.5.0
 
 - Recognize a single typeset formula from a screenshot or image on the local CPU. Load verified weights only on first use.

@@ -37,6 +37,30 @@ def compact(value):
     return "".join(value.replace("\u200b", "").replace("−", "-").replace("·", "⋅").split())
 
 
+def _script_base(out, base):
+    """Treat (x)^2 and an Office script attached to its closing fence alike.
+
+    Pandoc can emit either a grouped delimiter or separate runs. Fold only
+    a matching, balanced sequence within this operand, retaining both fences.
+    """
+    if base not in ([")"], ["]"]):
+        return base
+    opening = {")": "(", "]": "["}
+    stack = [opening[base[0]]]
+    for i in range(len(out) - 1, -1, -1):
+        atom = out[i]
+        if atom in (")", "]"):
+            stack.append(opening[atom])
+        elif atom in ("(", "["):
+            if atom != stack.pop():
+                return base
+            if not stack:
+                result = out[i:] + base
+                del out[i:]
+                return result
+    return base
+
+
 class Tex:
     def __init__(self, text):
         self.tokens = [x for x in TOKENS.findall(text) if x not in SKIP]
@@ -79,22 +103,8 @@ class Tex:
                     raise Unsupported
                 self.i += 1
                 scripts[key] = self.atom(depth + 1)
-            if scripts and base in ([")"], ["]"]):
-                # Pandoc groups matching fences before attaching a script.
-                start = len(out) - 1
-                depth_left = 1
-                while start >= 0:
-                    if out[start] in (")", "]"):
-                        depth_left += 1
-                    if out[start] in ("(", "["):
-                        depth_left -= 1
-                    if not depth_left:
-                        break
-                    start -= 1
-                if start >= 0:
-                    base = out[start:] + base
-                    del out[start:]
             if scripts:
+                base = _script_base(out, base)
                 base = [("script", base, scripts.get("_", []), scripts.get("^", []))]
             out.extend(base)
         return out
@@ -118,7 +128,7 @@ def office(node):
                 v = src.find(M + n)
                 return office(v) if v is not None else []
 
-            out.append(("script", operand("e"), operand("sub"), operand("sup")))
+            out.append(("script", _script_base(out, operand("e")), operand("sub"), operand("sup")))
         elif tag == "rad":
             deg = child.find(M + "deg")
             if deg is not None and office(deg):

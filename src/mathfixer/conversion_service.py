@@ -7,7 +7,6 @@ from pathlib import Path
 from .core.reporting import write_html_report, write_json_report
 from .core.tasks import checkpoint
 from .docx_engine import convert_document, scan_document
-from .features.ai_assistant import AIAnalysisError
 from .features.latex_project import (
     LatexFinding,
     analyze_latex,
@@ -35,13 +34,15 @@ def scan_any_document(
     progress=None,
 ) -> UniversalScanResult:
     if path.suffix.lower() != ".tex":
-        return scan_document(path, mode=mode, progress=progress)
+        return scan_document(path, approve_preview=True, mode=mode, progress=progress)
     if progress:
         progress(20, "Analyzing LaTeX source")
     report = analyze_latex(
         path, thesis_profile=thesis_profile, template_adapter_path=template_adapter_path
     )
     if ai_enabled:
+        from .features.ai_assistant import AIAnalysisError
+
         try:
             if progress:
                 progress(45, "Waiting for the optional AI provider (timeout: 90 seconds)")
@@ -138,7 +139,7 @@ def convert_word_task(
     progress=None,
     **options,
 ):
-    report = convert_document(path, output, progress=progress, **options)
+    report = convert_document(path, output, approve_preview=True, progress=progress, **options)
     if latex_output_path is not None:
         try:
             export_word_to_latex(
