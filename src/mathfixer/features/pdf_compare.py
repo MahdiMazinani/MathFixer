@@ -101,11 +101,15 @@ def _render(document, index: int, dpi: int):
         page.close()
 
 
-def _page_diff(left_doc, right_doc, index, dpi, threshold, output):
+def _page_diff(left_doc, right_doc, index, dpi, threshold, output, gallery):
     from PIL import Image
 
     left = _render(left_doc, index, dpi)
     right = _render(right_doc, index, dpi)
+    if gallery:
+        for side, image in (("before", left), ("after", right)):
+            if image is not None:
+                image.save(output / f"page-{index + 1:03d}-{side}.png")
     if left is None:
         left = Image.new("RGB", right.size, "white")
     if right is None:
@@ -128,6 +132,7 @@ def compare_pdfs(
     threshold: int = 12,
     tolerance: float = 0.002,
     progress=None,
+    gallery=None,
 ) -> PdfVisualReport:
     before = Path(before_path).expanduser().resolve()
     after = Path(after_path).expanduser().resolve()
@@ -146,11 +151,12 @@ def compare_pdfs(
     weighted_changed = 0.0
     total_pixels = 0
     with _document(before) as left, _document(after) as right:
+        counts = (len(left), len(right))
         same_count = len(left) == len(right)
         count = max(len(left), len(right))
         for index in range(count):
             checkpoint()
-            result, pixels = _page_diff(left, right, index, dpi, threshold, output)
+            result, pixels = _page_diff(left, right, index, dpi, threshold, output, gallery)
             weighted_changed += result.changed_ratio * pixels
             total_pixels += pixels
             results.append(result)
@@ -167,5 +173,51 @@ def compare_pdfs(
     )
     same_geometry = all(page.before_size == page.after_size for page in results)
     report.passed = same_count and same_geometry and report.changed_ratio <= tolerance
+    if gallery:
+        source, target, language = gallery
+        report.before_path = str(source)
+        report.after_path = str(target)
+        write_gallery(report, counts, language, output)
     write_json_report(output / "visual-comparison.json", report.to_dict())
     return report
+
+
+def write_gallery(report, counts, language, output):
+    from html import escape
+
+    fa = language == "fa"
+    labels = (
+        ("اصلی", "اصلاح‌شده", "تفاوت", "صفحه", "بدون صفحه")
+        if fa
+        else ("Original", "Repaired", "Changes", "Page", "Missing page")
+    )
+    title = "مقایسهٔ صفحه‌ها" if fa else "Page comparison"
+    direction = "rtl" if fa else "ltr"
+    body = [
+        f'<!doctype html><html lang="{"fa" if fa else "en"}" dir="{direction}"><meta charset="UTF-8"><title>{title}</title>',
+        """<meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{background:#edf1f7;color:#132749;font:16px/1.6 system-ui;margin:2vw}
+    h1{margin-bottom:0}section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1vw}
+    article{background:white;text-align:center;padding:1vw;border-radius:8px}img{width:100%;display:block}
+    @media(max-width:670px){section{grid-template-columns:1fr}}</style>""",
+        f"<h1>{title}</h1>",
+    ]
+    for i, source in enumerate((report.before_path, report.after_path)):
+        body.append(
+            f"<div>{labels[i]} · <bdi>{escape(Path(source).name)}</bdi> · {counts[i]} {labels[3]}</div>"
+        )
+    for page in report.pages:
+        n = page.page
+        body.append(f"<h2>{labels[3]} {n} · {page.changed_ratio:.2%}</h2><section>")
+        for i, key in enumerate(("before", "after", "diff")):
+            name = f"page-{n:03d}-{key}.png"
+            body.append(f"<article>{labels[i]}")
+            if i < 2 and n > counts[i]:
+                body.append(f"<p>{labels[4]}</p>")
+            else:
+                body.append(
+                    f'<a href="{name}"><img loading="lazy" alt="{labels[i]} {n}" src="{name}"></a>'
+                )
+            body.append("</article>")
+        body.append("</section>")
+    (output / "index.html").write_text("\n".join(body) + "</html>", encoding="utf-8")

@@ -70,7 +70,11 @@ class QuickFormulaTests(unittest.TestCase):
         self.assertFalse(q.word.isEnabled())
         self.assertFalse(w.items)
         with patch.object(self.mod.QApplication, "clipboard") as cb:
-            cb.return_value.text.return_value = "frac{a}{b}"
+            from PySide6.QtCore import QMimeData
+
+            mime = QMimeData()
+            mime.setText("frac{a}{b}")
+            cb.return_value.mimeData.return_value = mime
             q.paste()
             self.assertEqual(q.output.toPlainText(), r"\frac{a}{b}")
             q.copy_word()

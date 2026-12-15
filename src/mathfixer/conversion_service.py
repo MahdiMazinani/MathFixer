@@ -91,13 +91,43 @@ def convert_latex_project_task(path: Path, output_directory: Path, *, progress=N
     return result
 
 
-def compare_pdf_task(before: Path, after: Path, output_directory: Path, *, progress=None):
-    if progress:
-        progress(15, "Rendering PDF pages")
-    result = compare_pdfs(before, after, output_directory, progress=progress)
-    if progress:
-        progress(100, "Visual PDF comparison completed")
-    return result
+def compare_pdf_task(
+    before: Path, after: Path, output_directory: Path, *, language="en", progress=None
+):
+    from tempfile import TemporaryDirectory, mkdtemp
+
+    from .pdf_export import export_docx_to_pdf
+
+    with TemporaryDirectory(prefix="mathfixer-pdf-") as work:
+        paths = []
+        engine = "auto"
+        for index, path in enumerate((before, after)):
+            checkpoint()
+            if path.suffix.lower() != ".pdf":
+                if progress:
+                    progress(1 + index * 10, "Exporting Word to PDF")
+                target = Path(work) / f"{index}.pdf"
+                result = export_docx_to_pdf(path, target, engine=engine)
+                engine = result.engine
+                path = target
+            paths.append(path)
+        output = Path(mkdtemp(prefix="MathFixer-", dir=output_directory))
+
+        def report(value, text):
+            if progress:
+                progress(20 + int(value * 0.8), text)
+
+        try:
+            result = compare_pdfs(
+                *paths, output, progress=report, gallery=(before, after, language)
+            )
+        except BaseException:
+            import shutil
+
+            shutil.rmtree(output, ignore_errors=True)
+            raise
+        report(100, "Visual comparison completed")
+        return result
 
 
 def convert_word_task(

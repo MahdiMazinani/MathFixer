@@ -49,6 +49,8 @@ jobs:
       - run: pip install -e ".[gui]"
       - name: Verify native Windows math clipboard formats
         run: python tests/windows_math_clipboard.py
+      - name: Verify the native Word bridge (live when Office is present)
+        run: python tests/windows_word_smoke.py --disposable-desktop
       - name: Convert a real DOCX through the GUI worker
         shell: powershell
         run: |

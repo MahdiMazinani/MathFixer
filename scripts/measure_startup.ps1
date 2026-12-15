@@ -34,5 +34,5 @@ function Measure-Window([string]$file) {
 foreach ($i in 1..3) {
     $old = Measure-Window (Join-Path $root 'MathFixer.exe')
     $new = Measure-Window 'dist/MathFixer/MathFixer.exe'
-    Write-Host "WINDOW_MS trial=$i v2.3=$old v2.4=$new"
+    Write-Host "WINDOW_MS trial=$i v2.3=$old v2.5=$new"
 }

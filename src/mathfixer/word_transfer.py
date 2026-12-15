@@ -60,7 +60,7 @@ def unicode_math(xml: str) -> str:
     return read(ET.fromstring(xml))
 
 
-def make_equation(path: Path, tex: str, *, backend=None):
+def make_equation(path: Path, tex: str, *, backend=None, style=None):
     if not tex.strip() or len(tex) > 2048:
         raise ValueError("Invalid equation")
     item = FormulaCandidate(
@@ -70,6 +70,8 @@ def make_equation(path: Path, tex: str, *, backend=None):
     equation = converted.get(item.candidate_id)
     if equation is None or compare_math(tex, equation)[1]:
         raise ValueError("Word conversion failed validation")
+    if style:
+        style.apply(equation)
     root = etree.Element(f"{{{W_NS}}}document", nsmap=NS)
     body = etree.SubElement(root, f"{{{W_NS}}}body")
     etree.SubElement(body, f"{{{W_NS}}}p").append(equation)
@@ -121,12 +123,12 @@ try {
 """
 
 
-def transfer(tex, insert, *, progress=None):
+def transfer(tex, insert, style=None, *, progress=None):
     if os.name != "nt":
         raise RuntimeError("Requires desktop Word for Windows")
     shell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     with TemporaryDirectory(prefix="MathFixer-") as work:
-        make_equation(Path(work) / "equation.docx", tex)
+        make_equation(Path(work) / "equation.docx", tex, style=style)
         script = ("$insert=$true\n" if insert else "$insert=$false\n") + WORD_SCRIPT
         result = _run_bounded(
             [str(shell), "-NoProfile", "-NonInteractive", "-Command", script],

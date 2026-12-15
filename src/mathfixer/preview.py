@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTableWidget,
@@ -156,7 +157,13 @@ class PreviewDialog(QDialog):
         self.editor.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.editor.setMaximumHeight(80)
         self.editor.setPlaceholderText(self.t("normalized"))
-        layout.addWidget(self.editor)
+        edits = QHBoxLayout()
+        edits.addWidget(self.editor)
+        bulk = QPushButton(self.t("bulk_edit"))
+        bulk.setAutoDefault(False)
+        bulk.clicked.connect(self.apply_similar)
+        edits.addWidget(bulk)
+        layout.addLayout(edits)
         self.original = QLabel()
         self.image = QLabel()
         previews = QHBoxLayout()
@@ -249,6 +256,39 @@ class PreviewDialog(QDialog):
         i = self.table.currentRow()
         if i >= 0:
             self.editor.setPlainText(self.item.candidates[i].normalized)
+
+    def apply_similar(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        current = self.item.candidates[row]
+        value = self.values[row]
+        rows = [
+            i
+            for i, c in enumerate(self.item.candidates)
+            if not self.table.isRowHidden(i)
+            and c.normalized == current.normalized
+            and c.normalized
+            and c.review_level == current.review_level
+            and c.review_level != "ambiguous"
+            and c.status != "failed"
+            and (i == row or self.values[i] == c.normalized)
+        ]
+        if row not in rows or len(rows) < 2 or not value or value == current.normalized:
+            QMessageBox.information(self, "MathFixer", self.t("bulk_none"))
+            return
+        if (
+            QMessageBox.question(self, "MathFixer", self.t("bulk_query", count=len(rows)))
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        for i in rows:
+            self.values[i] = value
+            cell = self.table.item(i, 4)
+            cell.setText("\u2066" + value + "\u2069")
+            cell.setToolTip(value)
+            self.table.item(i, 0).setCheckState(Qt.CheckState.Checked)
+        self._filter()
 
     def _approve_same(self):
         row = self.table.currentRow()

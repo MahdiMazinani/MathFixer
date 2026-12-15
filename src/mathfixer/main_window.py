@@ -102,6 +102,9 @@ class MainWindow(SettingsMixin, QMainWindow):
         super().__init__()
         from .gui import QSettings
 
+        self.updater = None
+        self.formula_history = []
+        self.equation_style = None
         self._reserved = set()
         self._cancelling = False
         self.settings = QSettings("MathFixer", "MathFixer")
@@ -125,6 +128,10 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.setMinimumSize(900, 650)
         self._apply_theme()
         self._build_ui()
+        QTimer.singleShot(5000, self.check_daily)
+        self.update_timer = QTimer(self)
+        self.update_timer.timeout.connect(self.check_daily)
+        self.update_timer.start(3600_000)
 
     def t(self, key: str, **values: object) -> str:
         return tr(self.language, key, **values)
@@ -324,6 +331,19 @@ class MainWindow(SettingsMixin, QMainWindow):
         compare = QPushButton(self.t("compare_pdfs"))
         compare.clicked.connect(self.compare_pdf_files)
         advanced.addWidget(compare)
+        pair = QPushButton(self.t("compare_pair"))
+        pair.clicked.connect(self.compare_pair)
+        advanced.addWidget(pair)
+        self.auto_update = QCheckBox(self.t("auto_update"))
+        self.auto_update.setChecked(self.settings.value("auto_update", False, type=bool))
+        self.auto_update.toggled.connect(self.toggle_updates)
+        advanced.addWidget(self.auto_update)
+        self.check_button = QPushButton(self.t("check_update"))
+        self.check_button.clicked.connect(lambda: self.check_updates(True))
+        advanced.addWidget(self.check_button)
+        appearance = QPushButton(self.t("equation_style"))
+        appearance.clicked.connect(self.choose_style)
+        advanced.addWidget(appearance)
         side_layout.addWidget(self.advanced)
         self.advanced.hide()
         advanced_button.toggled.connect(self.advanced.setVisible)
@@ -413,12 +433,19 @@ class MainWindow(SettingsMixin, QMainWindow):
         self.backend_badge.setText("● " + (version or self.t("pandoc_missing")))
         self.backend_badge.setStyleSheet("color: #0f9f8f;" if version else "color: #dc2626;")
 
-    def quick_formula(self):
+    def choose_style(self):
+        from .style_picker import choose_style
+
+        choose_style(self)
+
+    def quick_formula(self, photo=None):
         from .quick_formula import QuickFormulaDialog
 
         dialog = QuickFormulaDialog(self.language, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.open()
+        if isinstance(photo, Path):
+            dialog.read_image(photo)
 
     def show_help(self) -> None:
         QMessageBox.information(self, self.t("quick_help_title"), self.t("quick_help_text"))
@@ -462,16 +489,79 @@ class MainWindow(SettingsMixin, QMainWindow):
         if folder:
             self.output_dir.setText(folder)
 
+    def toggle_updates(self, enabled):
+        self.settings.setValue("auto_update", enabled)
+        if enabled:
+            self.check_daily()
+
+    def check_daily(self):
+        if self.auto_update.isChecked():
+            last = self.settings.value("update_time", 0.0, type=float)
+            if not 0 <= time.time() - last < 86400:
+                self.check_updates(False)
+
+    def check_updates(self, manual):
+        if self.updater is not None:
+            return
+        from .updates import latest
+
+        self.check_button.setEnabled(False)
+        self.manual_update = manual
+        self.updater = TaskWorker(latest)
+        self.updater.signals.completed.connect(self.update_found)
+        self.updater.signals.failed.connect(self.update_error)
+        self.pool.start(self.updater)
+
+    def update_found(self, version):
+        from .updates import RELEASES
+
+        self.updater = None
+        self.check_button.setEnabled(True)
+        self.settings.setValue("update_time", time.time())
+        if version and (self.manual_update or self.auto_update.isChecked()):
+            if (
+                QMessageBox.question(self, "MathFixer", self.t("update_ready", version=version))
+                == QMessageBox.StandardButton.Yes
+            ):
+                QDesktopServices.openUrl(QUrl(RELEASES))
+        elif self.manual_update:
+            QMessageBox.information(self, "MathFixer", self.t("up_to_date"))
+
+    def update_error(self, _error):
+        self.updater = None
+        self.check_button.setEnabled(True)
+        if self.manual_update:
+            QMessageBox.warning(self, "MathFixer", self.t("update_failed"))
+
+    def compare_pair(self):
+        row = self.queue.currentRow()
+        item = self.items[row] if 0 <= row < len(self.items) else None
+        if (
+            not item
+            or not item.output
+            or not item.output.is_file()
+            or item.path.suffix.lower() not in {".docx", ".docm"}
+        ):
+            QMessageBox.information(self, "MathFixer", self.t("pair_missing"))
+            return
+        self.compare_files(item.path, item.output)
+
     def compare_pdf_files(self) -> None:
         self._active_item_index = None
         before, _ = QFileDialog.getOpenFileName(
-            self, self.t("choose_pdf_before"), "", "PDF (*.pdf)"
+            self, self.t("choose_pdf_before"), "", "Word / PDF (*.docx *.docm *.pdf)"
         )
         if not before:
             return
-        after, _ = QFileDialog.getOpenFileName(self, self.t("choose_pdf_after"), "", "PDF (*.pdf)")
+        after, _ = QFileDialog.getOpenFileName(
+            self, self.t("choose_pdf_after"), "", "Word / PDF (*.docx *.docm *.pdf)"
+        )
         if not after:
             return
+        self.compare_files(before, after)
+
+    def compare_files(self, before, after):
+        self._active_item_index = None
         output = QFileDialog.getExistingDirectory(self, self.t("choose_compare_output"))
         if not output:
             return
@@ -481,6 +571,7 @@ class MainWindow(SettingsMixin, QMainWindow):
             Path(before),
             Path(after),
             Path(output),
+            language=self.language,
         )
 
     def _pdf_compare_completed(self, report) -> None:
@@ -494,11 +585,19 @@ class MainWindow(SettingsMixin, QMainWindow):
         )
         self.status_label.setText(message)
         QMessageBox.information(self, "MathFixer", message)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(report.pages[0].image_path).parent)))
+        QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(Path(report.pages[0].image_path).parent / "index.html"))
+        )
 
     def add_paths(self, paths: list[str]) -> None:
         if self._busy:
             return
+        if len(paths) == 1 and Path(paths[0]).is_file():
+            from .formula_ocr import IMAGE_SUFFIXES
+
+            if Path(paths[0]).suffix.lower() in IMAGE_SUFFIXES:
+                self.quick_formula(Path(paths[0]))
+                return
         existing = {item.path for item in self.items}
         for raw in paths:
             path = Path(raw).expanduser().resolve()
@@ -968,6 +1067,7 @@ class MainWindow(SettingsMixin, QMainWindow):
             previous_scan=item.last_scan,
             enabled_candidate_ids=item.enabled_ids,
             formula_overrides=item.overrides,
+            equation_style=self.equation_style,
             overwrite=self.overwrite_checkbox.isChecked(),
             fail_on_formula_error=self.atomic.isChecked(),
             create_pdf=self.pdf_checkbox.isChecked(),

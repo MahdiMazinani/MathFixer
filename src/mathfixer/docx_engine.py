@@ -460,6 +460,7 @@ def convert_document(
     mode: DetectionMode = DetectionMode.BALANCED,
     enabled_candidate_ids: set[str] | None = None,
     formula_overrides: dict[str, str] | None = None,
+    equation_style=None,
     pandoc_path: str | None = None,
     pandoc_timeout: float = 30,
     pandoc_total_timeout: float = 45,
@@ -604,6 +605,9 @@ def convert_document(
                     "MATH_STRUCTURE_CHANGED", problem, item.part, item.paragraph_index, item.source
                 )
             )
+    if equation_style:
+        for equation in set(converted.values()):
+            equation_style.apply(equation)
     modified: dict[str, bytes] = {}
     by_part: dict[str, list[FormulaCandidate]] = {}
     for candidate in selected:

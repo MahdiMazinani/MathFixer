@@ -134,7 +134,7 @@ def suggest(text, plain=False):
 
 def pasted_markup(value):
     """Recognize the representation, not a purported author or chat service."""
-    if not value.startswith("<math") or not value.endswith("</math>") or len(value) > 16384:
+    if not re.match(r"<(?:\w+:)?math\b", value) or len(value) > 16384 or "<!" in value:
         return None
     from lxml import etree
 
@@ -142,19 +142,58 @@ def pasted_markup(value):
 
     def read(node):
         kind = etree.QName(node).localname
+        if kind == "semantics" and len(node):
+            for annotation in node[1:]:
+                if etree.QName(annotation).localname == "annotation" and annotation.get(
+                    "encoding", ""
+                ).lower() in {"application/x-tex", "application/x-latex", "tex", "latex"}:
+                    tex = (annotation.text or "").strip()
+                    if (
+                        tex
+                        and len(tex) <= 2048
+                        and not (node[0].text or "").strip()
+                        and etree.QName(node[0]).localname == "mrow"
+                        and len(node[0]) == 0
+                    ):
+                        return tex
+            return read(node[0])
+        if kind == "mspace":
+            return " "
+        if kind == "mtext" and not len(node) and re.fullmatch(r"[\w\s.,:+()-]+", node.text or ""):
+            return r"\text{" + node.text + "}"
         if kind in ("mi", "mn", "mo") and not len(node):
             v = (node.text or "").strip()
-            if re.fullmatch(r"[\w\s.+*/=−×÷≤≥±()\-]+", v):
+            if re.fullmatch(r"[\w\s.+*/=−×÷≤≥±∞∫∑∏∂≠≈∈→,|\[\]()\-]+", v):
                 return v
         if (node.text or "").strip() or any((c.tail or "").strip() for c in node):
             raise ValueError
         children = [read(x) for x in node]
-        if kind in ("math", "mrow") and children:
+        if kind == "mfenced" and children:
+            a, b = node.get("open", "("), node.get("close", ")")
+            if a not in ("(", "[", "|", "{", "") or b not in (")", "]", "|", "}", ""):
+                raise ValueError
+            sep = node.get("separators", ",").strip()
+            if sep not in {"", ",", ";", "|"}:
+                raise ValueError
+            return (r"\{" if a == "{" else a) + sep.join(children) + (r"\}" if b == "}" else b)
+        if kind == "mtable" and children:
+            return r"\begin{matrix}" + r"\\".join(children) + r"\end{matrix}"
+        if kind == "mtr" and children:
+            return "&".join(children)
+        if kind in ("msubsup", "munderover") and len(children) == 3:
+            return "{" + children[0] + "}_{" + children[1] + "}^{" + children[2] + "}"
+        if kind in ("math", "mrow", "mstyle", "mtd") and children:
             return "".join(children)
         if kind == "msqrt" and children:
             return r"\sqrt{" + "".join(children) + "}"
         if len(children) == 2:
             a, b = children
+            if kind == "mroot":
+                return r"\sqrt[" + b + "]{" + a + "}"
+            if kind == "mover" and b == "→":
+                return r"\vec{" + a + "}"
+            if kind in ("munder", "mover"):
+                return "{" + a + "}" + ("^" if kind == "mover" else "_") + "{" + b + "}"
             if kind == "mfrac":
                 return rf"\frac{{{a}}}{{{b}}}"
             if kind in ("msup", "msub"):

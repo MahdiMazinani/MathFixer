@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.0
+
+- Recognize a single typeset formula from a screenshot or image on the local CPU. Load verified weights only on first use.
+- Detect input format, read common MathType exports, compare OCR with the source image and recall or clear session history.
+- Set font, size and color for new Word equations. Propagate a reviewed correction to matching visible formulas after confirmation.
+- Compare Word and PDF pages in a local side-by-side gallery and optionally check for stable releases daily.
+
+## 2.4.1
+
+- Keep MathML on rich clipboard formats and replace the XML plain-text fallback with linear math.
+- Copy UnicodeMath, copy native Office Math using desktop Word or insert directly at an empty selection.
+
 ## 2.4.0 — preview
 
 - Add Quick formula with editable repair, local preview, Word MathML and plain LaTeX clipboard actions.
