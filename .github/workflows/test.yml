@@ -86,8 +86,8 @@ jobs:
             throw "Frozen MathFixer.exe could not convert a real DOCX with embedded Pandoc."
           }
 
-      - name: Measure first visible window against the previous release
-        if: github.ref == 'refs/heads/mathfixer-2.4.0'
+      - name: Measure first visible window against 2.3.0
+        if: github.ref == 'refs/heads/mathfixer-2.5.0'
         shell: pwsh
         run: ./scripts/measure_startup.ps1
       - name: Build installer
@@ -105,12 +105,12 @@ jobs:
           if (!$check.WaitForExit(60000) -or $check.ExitCode -ne 0 -or !(Test-Path installed-output.docx)) { throw 'Installed conversion failed' }
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Setup-2.4.0
+          name: MathFixer-Setup-2.5.0
           path: dist/MathFixer-Setup.exe
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: MathFixer-Portable-2.4.0
+          name: MathFixer-Portable-2.5.0
           path: dist/MathFixer/
           retention-days: 30
 

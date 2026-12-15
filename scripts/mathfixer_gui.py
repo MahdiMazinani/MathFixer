@@ -20,6 +20,16 @@ def _bundled_self_test(input_path: Path, output_path: Path) -> int:
         xml = word_mathml(fix_single("frac{a}{b}"))
         if "<mfrac>" not in xml or math_preview(xml).isNull() or word_mime(xml).text() != "(a)/(b)":
             raise RuntimeError("Bundled quick formula conversion failed.")
+        from PySide6.QtCore import QBuffer, QIODevice
+
+        from mathfixer.formula_ocr import recognize
+
+        png = QBuffer()
+        png.open(QIODevice.OpenModeFlag.WriteOnly)
+        render_formula("x^2+y^2=z^2").save(png, "PNG")
+        prediction = recognize(bytes(png.data()))
+        if not all(ch in prediction for ch in "xyz="):
+            raise RuntimeError(f"Bundled OCR smoke failed {prediction!r}")
         app.processEvents()
 
         report = convert_document(
