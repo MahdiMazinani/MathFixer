@@ -25,12 +25,17 @@ def _bundled_self_test(input_path: Path, output_path: Path) -> int:
         report = convert_document(
             input_path,
             output_path,
+            approve_preview=True,
             overwrite=True,
             fail_on_formula_error=False,
             create_pdf=False,
             pandoc_timeout=15,
             pandoc_total_timeout=20,
         )
+        if input_path.name == "word-184.docx" and (report.detected, report.converted) != (188, 187):
+            raise RuntimeError(
+                [(c.source, c.detail) for c in report.candidates if c.status != "converted"]
+            )
         if not report.success or not output_path.is_file():
             raise RuntimeError("The bundled conversion did not publish a validated DOCX output.")
         return 0

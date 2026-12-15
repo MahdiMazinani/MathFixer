@@ -14,6 +14,19 @@ from mathfixer.models import DetectionMode
 SAMPLE = Path(__file__).resolve().parents[1] / "examples/word-184.docx"
 
 
+class ScriptFences(unittest.TestCase):
+    def test_split_fence_and_changed_operands(self):
+        from mathfixer.math_validation import compare_math
+
+        node = etree.fromstring(f"""<m:oMath xmlns:m="{NS["m"]}">
+            <m:r><m:t>(a+[b]</m:t></m:r>
+            <m:sSup><m:e><m:r><m:t>)</m:t></m:r></m:e>
+            <m:sup><m:r><m:t>3</m:t></m:r></m:sup></m:sSup></m:oMath>""")
+        self.assertEqual(compare_math("(a+[b])^3", node), ("structure", ""))
+        for tex in ("(a+[b])^4", "(a-[b])^3", "(a+[c])^3", "(a+[b]]^3", "(a+[b]^3)"):
+            self.assertTrue(compare_math(tex, node)[1], tex)
+
+
 @unittest.skipUnless(
     find_spec("latex2mathml") and shutil.which("pandoc"), "GUI and Pandoc required"
 )

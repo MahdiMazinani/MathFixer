@@ -86,6 +86,14 @@ jobs:
             throw "Frozen MathFixer.exe could not convert a real DOCX with embedded Pandoc."
           }
 
+      - name: Verify the full sample with embedded Pandoc
+        shell: pwsh
+        run: |
+          $sample = Start-Process -FilePath 'dist\MathFixer\MathFixer.exe' -ArgumentList '--self-test examples\word-184.docx verified.docx' -WorkingDirectory $PWD -PassThru
+          if (!$sample.WaitForExit(60000) -or $sample.ExitCode -ne 0 -or !(Test-Path verified.docx)) {
+            if (Test-Path verified.error.txt) { Get-Content verified.error.txt }
+            throw 'Full Word sample failed'
+          }
       - name: Measure first visible window three times
         if: github.ref == 'refs/heads/mathfixer-2.6.0'
         shell: pwsh
