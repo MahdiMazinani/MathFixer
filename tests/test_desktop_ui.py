@@ -142,3 +142,24 @@ class DesktopUI(unittest.TestCase):
         dialog.start.click()
         self.assertEqual(dialog.paths, (one, two, folder))
         self.assertTrue(dialog.result())
+
+    def test_screenshot_and_preview_both_fit_after_resizing(self):
+        from PySide6.QtGui import QPixmap
+
+        from mathfixer.quick_formula import QuickFormulaDialog
+
+        q = QuickFormulaDialog("fa", self.w)
+        q.example()
+        q.show()
+        q.refresh()
+        q.original.show()
+        photo = QPixmap(960, 300)
+        photo.fill()
+        q.original.setPixmap(photo)
+        for width in (740, 625, 935):
+            q.resize(width, 560)
+            self.app.processEvents()
+            for box in (q.original, q.preview):
+                self.assertLessEqual(box.pixmap().width(), box.contentsRect().width())
+                self.assertLessEqual(box.pixmap().height(), box.contentsRect().height())
+        q.reject()

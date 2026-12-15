@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QLabel,
     QMenu,
     QPlainTextEdit,
     QSizePolicy,
@@ -142,6 +143,49 @@ def math_preview(xml):
     return render_svg(ziamath.Math(xml, size=34).svg().encode("utf-8"))
 
 
+class FormulaPicture(QLabel):
+    """Fit the entire source or preview even when its neighbor appears or hides."""
+
+    def __init__(self):
+        super().__init__()
+        self._source = None
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setWordWrap(True)
+        self.setMinimumHeight(86)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setStyleSheet(
+            "background:white;color:#435778;border:1px solid #DCE4F3;border-radius:12px;padding:8px;"
+        )
+
+    def setText(self, text):
+        self._source = None
+        super().setText(text)
+
+    def setPixmap(self, pix):
+        self._source = pix
+        self._fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        pix = self._source
+        if pix is None or pix.isNull():
+            return
+        target = self.contentsRect().size() - QSize(4, 4)
+        if target.isEmpty():
+            return
+        if pix.size().boundedTo(target) != pix.size():
+            pix = pix.scaled(
+                target,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        super().setPixmap(pix)
+
+
 class QuickFormulaDialog(QDialog):
     def __init__(self, language, parent=None):
         super().__init__(parent)
@@ -226,17 +270,14 @@ class QuickFormulaDialog(QDialog):
         self.style_button = button(self.t("equation_style"), self.appearance, "text", "settings")
         third.addWidget(self.style_button)
         pictures = QHBoxLayout()
-        self.original = label("")
-        self.preview = label("")
-        for view, stretch in ((self.original, 1), (self.preview, 2)):
-            view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            view.setWordWrap(True)
-            view.setMinimumHeight(86)
-            view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-            view.setStyleSheet(
-                "background:white;color:#435778;border:1px solid #DCE4F3;border-radius:12px;padding:8px;"
-            )
-            pictures.addWidget(view, stretch)
+        self.original = FormulaPicture()
+        self.preview = FormulaPicture()
+        self.original.setAccessibleName(self.t("original"))
+        self.preview.setAccessibleName(self.t("result_step"))
+        self.original.setToolTip(self.t("original"))
+        self.preview.setToolTip(self.t("result_step"))
+        pictures.addWidget(self.original, 1)
+        pictures.addWidget(self.preview, 1)
         self.original.hide()
         layout.addLayout(pictures, 2)
         self.status = label("", "subtitle")
@@ -337,14 +378,7 @@ class QuickFormulaDialog(QDialog):
             pix.loadFromData(photo)
         self.photo_tex = tex
         self.source.setPlainText(tex)
-        self.original.setPixmap(
-            pix.scaled(
-                238,
-                115,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        self.original.setPixmap(pix)
         self.original.setVisible(not pix.isNull())
         self.repair()
 
@@ -382,6 +416,7 @@ class QuickFormulaDialog(QDialog):
         if self.photo_tex != raw:
             self.photo_tex = None
             self.original.hide()
+            self.original.setText("")
         self.detected.setText("OCR → LaTeX" if self.photo_tex else kind(raw))
         try:
             fixed = fix_single(raw) if raw else ""
@@ -420,28 +455,9 @@ class QuickFormulaDialog(QDialog):
             self.status.setText(self.t("quick_invalid"))
             return
         self.xml = xml
-        self.full_pix = pix
-        self.fit_preview()
+        self.preview.setPixmap(pix)
         self.status.setText(self.t("photo_verify" if self.photo_tex else "quick_check"))
         self.set_ready(True)
-
-    def fit_preview(self):
-        target = self.preview.size() - QSize(20, 20)
-        if target.isEmpty() or self.full_pix.size().boundedTo(target) == self.full_pix.size():
-            self.preview.setPixmap(self.full_pix)
-        else:
-            self.preview.setPixmap(
-                self.full_pix.scaled(
-                    target,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if getattr(self, "xml", None) and hasattr(self, "full_pix"):
-            self.fit_preview()
 
     def set_ready(self, ready):
         self.word.setEnabled(ready)
